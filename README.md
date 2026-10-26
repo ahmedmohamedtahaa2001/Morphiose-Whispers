@@ -87,3 +87,4 @@ Bug reports and focused contributions are welcome. Please run lint, typecheck, t
 
 This project is under active development. There is no Chrome Web Store release yet, and optional features such as AI services and cross-device sync are not part of the local-first core.
 # Morphiose-Whispers
+# Morphiose-Whispers
