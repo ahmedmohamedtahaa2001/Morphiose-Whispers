@@ -1,0 +1,4 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createNotionClient } from '../src/integrations/notion/client';
+
+describe('Notion client boundary', () => { it('sends only article metadata and the injected token', async () => { const fetchImpl = vi.fn().mockResolvedValue(new Response('{}', { status: 200 })); await createNotionClient('secret', 'database', fetchImpl).saveArticle({ id: 'a', canonicalUrl: 'https://example.com/a', title: 'Title', fetchedAt: 1, sourceIds: [], matchedTopicIds: [], matchedReasons: [], score: 1 }, 'idempotency'); expect(fetchImpl).toHaveBeenCalledWith('https://api.notion.com/v1/pages', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer secret', 'X-SIGNAL-Idempotency-Key': 'idempotency' }) })); expect(String(fetchImpl.mock.calls[0]?.[1]?.body)).not.toContain('note'); }); });

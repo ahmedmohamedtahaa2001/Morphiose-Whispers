@@ -1,0 +1,385 @@
+# Personal News Hub: Product and Technical Spec
+
+Personal News Hub is a free Chrome extension that collects articles every day from only the blogs, sites, channels and topics you choose, shows them in one clean feed, and archives what you read and think into Notion.
+
+**Recommended build:** local-first, RSS-first, with Notion as the reading archive and Supabase only if you later need cross-device sync. This file is written so it can be handed to Codex phase by phase.
+
+---
+
+## 1. What we are building and why
+
+**The problem.** Developer and e-commerce news is scattered across blogs, newsletters, YouTube channels, subreddits and X accounts. Feeds like daily.dev decide what you see and mix in content you never asked for. Opening ten tabs every morning wastes time, and the useful articles you do find are lost a week later.
+
+**The product.** A personal, source-controlled news reader that lives in the browser:
+
+- You choose the sources (sites, blogs, channels, subreddits, accounts) and the topics you care about.
+- Each day it fetches new items from those sources only, removes duplicates, filters by your topics and ranks what is left.
+- You triage the feed in a few minutes, read what matters, and save the best articles with a note.
+- Saved articles, notes and read status land in a Notion database, so your reading becomes part of your second brain.
+
+**How it differs from daily.dev**
+
+| | daily.dev | Personal News Hub |
+|---|---|---|
+| Who picks the sources | The platform and its algorithm | You, explicitly |
+| Content outside your list | Mixed in as recommendations | Never shown |
+| Where your reading history lives | Their servers | Your browser and your Notion |
+| Cost | Free with ads and tracking | Free, no tracking, no backend required |
+| Output | A feed | A feed plus a searchable reading archive |
+
+### Goals
+
+1. Morning triage in under five minutes: one screen of fresh, relevant, deduplicated items.
+2. Zero noise: nothing appears unless it matches a source and a topic rule you set.
+3. Zero cost: no paid API, no paid hosting, no subscription.
+4. Nothing lost: every article worth keeping is one keypress from being saved with a note.
+5. Fully yours: data stays in the browser and in your own Notion workspace.
+
+### Non-goals (for now)
+
+- No social features, comments, upvotes or public profiles.
+- No scraping of platforms that forbid it, and no storing of full article text.
+- No mobile app. Chrome on desktop first; the Notion archive is readable anywhere.
+- No recommendation engine that pulls in sources you did not add.
+
+### Core user stories
+
+- As a reader, I paste a blog URL and the extension finds its feed and follows it.
+- As a reader, I open a new tab and see today's unread items grouped by topic.
+- As a reader, I press one key to save an article and type one line about why it matters.
+- As a reader, I mute a noisy source or keyword without deleting it.
+- As a reader, I open Notion later and see everything I saved, with my notes and read status.
+- As a content creator, I turn a saved article into a thread or post draft in one click (later phase).
+
+---
+
+## 2. Key decisions and the reasoning behind them
+
+These are the best choices for a free, solo, Codex-built project. Each one favors the option that works without a server and can be changed later.
+
+| Area | Choice | Why | Rejected alternative |
+|---|---|---|---|
+| Browser | Chrome, Manifest V3 | Largest audience, best docs, also runs on Edge and Brave. Firefox can be added later with a build flag. | Firefox first: smaller ecosystem, MV3 differences slow the start. |
+| Where it lives | New Tab override + side panel + toolbar popup | New Tab is the daily habit surface. Side panel lets you read beside an article. Popup is for saving the page you are on. | Popup only: too cramped for a feed. |
+| Content source | RSS/Atom first, official free APIs second | Free, stable, no login, no terms-of-service risk. Covers most blogs, Medium, Substack, Dev.to, Hashnode, Reddit, YouTube, GitHub releases. | Scraping HTML as the default: breaks often. |
+| Profiles and timelines | Follow the same authors, tags and lists through feeds instead of logging in | Most platforms offer no free timeline API. Feeds give the same authors without storing your passwords. | Logging into your accounts and scraping: fragile and risky. |
+| X (Twitter) | Phase 2, read-only through a content script on pages you already have open | The paid API breaks the free goal. A content script reads what your own browser already shows. | Nitter or public bridges: unreliable. |
+| Local storage | IndexedDB through Dexie | Fast, large quota, works offline, no account needed. | chrome.storage for articles: too small and slow for feed data. |
+| Settings sync | chrome.storage.sync for sources and topics | Free, built into Chrome, syncs between your devices when signed in to Chrome. Small data only. | Supabase for settings: unnecessary backend. |
+| Backend | None for the MVP. Supabase only if you need real sync or sharing | Keeps it free and removes hosting and auth work. | A custom server: cost and maintenance. |
+| Reading archive | Notion database, written from the extension | Fits your workflow, gives search, tags and views for free, and the data stays yours. | Storing notes only locally: no cross-device access. |
+| AI | Optional, off by default, Gemini free tier or on-device | Keeps the core free and private. Summaries are a bonus, not a dependency. | Mandatory paid LLM API. |
+| Stack | TypeScript, React, Vite, Tailwind, built with WXT or CRXJS | Matches your React and Tailwind skills, hot reload for extensions, typed code is easier for Codex to keep correct. | Plain JavaScript: more silent bugs. |
+
+**Rule of thumb for later decisions:** add a server only when a feature cannot work without one.
+
+---
+
+## 3. Sources: what can be followed and how
+
+The extension treats everything as a **source** with a **type** and an **adapter** that turns it into a common article shape. Start with the types that need no login.
+
+| Source type | How it is read | Typical feed address pattern | Phase |
+|---|---|---|---|
+| Any blog or news site | RSS/Atom, found automatically from the page's `<link rel="alternate">` tag | `/feed`, `/rss.xml`, `/atom.xml` | 1 |
+| Medium author or tag | RSS | `medium.com/feed/@author`, `medium.com/feed/tag/shopify` | 1 |
+| Substack | RSS | `publication.substack.com/feed` | 1 |
+| Dev.to author or tag | RSS | `dev.to/feed/username`, `dev.to/feed/tag/react` | 1 |
+| Hashnode blog | RSS | `blogname.hashnode.dev/rss.xml` | 1 |
+| Reddit subreddit | RSS | `reddit.com/r/shopify/.rss` | 1 |
+| YouTube channel | RSS | `youtube.com/feeds/videos.xml?channel_id=ID` | 1 |
+| GitHub releases | Atom | `github.com/owner/repo/releases.atom` | 1 |
+| Hacker News | Free public API or a keyword feed | official HN API, or a search-based RSS bridge | 2 |
+| Sites with no feed | User-defined CSS selectors on the listing page | per-site rule | 3 |
+| X accounts and lists | Content script on pages you have open | none | 2 |
+
+Feed address patterns change over time, so the extension must verify each one when you add the source and show a clear error if it fails.
+
+### Adding a source in one step
+
+1. Paste a URL, or click "Follow this site" while on a page.
+2. A content script looks for feed links in the page. If none, the extension tries the common paths above.
+3. It fetches the feed, shows the site name, icon and the latest five titles as a preview.
+4. You pick a group (for example Shopify, Frontend, Marketing) and optional topic rules, then confirm.
+
+### Profiles and timelines: the honest answer
+
+You asked for the extension to read your personal timeline on sites you have accounts on. For most platforms there is no free, supported way to do that, and storing logins or scraping them would be fragile and may break their terms. The practical equivalent is to follow the same people and tags through feeds:
+
+- Follow the authors and tags you already follow on Medium, Dev.to, Hashnode and Substack.
+- Follow the subreddits and YouTube channels from your own subscriptions.
+- Keep a curated X list (see below) instead of a full timeline.
+
+This gets you roughly the same stream without handling passwords, and it works even when you are logged out.
+
+### X (Twitter) strategy
+
+| Option | Free | Reliable | Verdict |
+|---|---|---|---|
+| Official API | No, paid tiers | Yes | Rejected: breaks the free goal. |
+| Nitter and RSS bridges | Yes | No, instances come and go | Not used as a core path. |
+| Content script on x.com while you browse | Yes | Medium, depends on page layout | Chosen for Phase 2. |
+| Manual share to the extension | Yes | Yes | Always available as a fallback. |
+
+The Phase 2 design: you keep one X list open (or visit it), click "Collect from this page", and the extension reads the posts already displayed, extracts links to articles and stores them as items from source type `x-list`. It never logs in for you and never runs in the background on x.com.
+
+---
+
+## 4. Features and screens
+
+### Feature list by phase
+
+| Area | Feature | Details | Phase |
+|---|---|---|---|
+| Sources | Add, edit, pause, delete | Paste URL, auto-detect feed, preview before saving, per-source pause toggle | 1 |
+| Sources | Groups | Folders like Shopify, Frontend, Marketing for filtering the feed | 1 |
+| Sources | Import and export | OPML import from any other reader, JSON export as backup | 1 |
+| Feed | Daily unified feed | Newest first, grouped by day, infinite list with virtual scrolling | 1 |
+| Feed | Item card | Title, source icon and name, time ago, 2 to 3 line excerpt, estimated read time, thumbnail if the feed provides one | 1 |
+| Feed | Filters | Group, source, topic, unread, saved, today, last 7 days | 1 |
+| Feed | Deduplication | One card when several sources link the same article | 1 |
+| State | Read, unread, hidden | Auto-mark read on open, bulk "mark all read", undo | 1 |
+| State | Save for later | One click or keypress, optional one-line note | 1 |
+| Topics | Keyword rules | Include and exclude words per topic, whole-word and phrase matching | 2 |
+| Topics | Source-level rules | "Only show items from this source if they match topic X" | 2 |
+| Topics | Mute | Mute a keyword, source or domain for N days | 2 |
+| Notion | Save to Notion | Create a page with title, URL, source, topics, status and your note | 2 |
+| Notion | Status sync | Unread, Reading, Done reflected back to the page | 2 |
+| Digest | Daily digest | Morning notification and a digest view with the top 10 items | 2 |
+| Reading | Reader view | Clean article text in the side panel for reading without leaving the tab | 2 |
+| Reading | Highlights | Select text, store the quote with the article, push to Notion | 3 |
+| X | Collect from X list | Read posts from a page you have open, keep article links | 3 |
+| AI | Summaries, auto-tags, digest ranking | Optional and off by default | 3 |
+| Creator | Article to thread or post draft | One click from a saved article, tuned to your content voice | 3 |
+| Sync | Supabase sync | Only if you want state shared across browsers | 3 |
+
+### Screens
+
+1. **New Tab feed.** Left rail with groups and topic counts. Center column with the day's cards. Top bar with search, filter chips and a refresh button showing the last fetch time. Dark mode follows the system.
+2. **Side panel.** The same feed in a narrow layout, plus reader view for the current article and a quick note box.
+3. **Popup.** "Save this page" with note and topics, "Follow this site" with feed detection, and a link to the feed.
+4. **Options page.** Tabs for Sources, Topics, Notion connection, Fetch schedule, Data (export, import, clear) and Advanced.
+5. **Digest view.** A short ranked list for the morning, each item with an "open", "save" and "skip" action.
+
+### Keyboard shortcuts
+
+Shortcuts make triage fast: `j` and `k` move between cards, `o` opens, `s` saves, `m` toggles read, `h` hides, `/` focuses search, `g` then `u` jumps to unread.
+
+### Empty, loading and error states
+
+Every screen needs three states from day one: a friendly empty state with a call to action, a skeleton loader while data is fetched, and a per-source error badge (for example "feed unreachable since Tuesday") that never blocks the rest of the feed.
+
+---
+
+## 5. How it works
+
+### Daily pipeline
+
+1. **Wake.** A `chrome.alarms` timer wakes the background service worker, by default every 60 minutes, plus once when the browser starts. The worker sleeps between runs, so nothing may depend on it staying alive.
+2. **Fetch.** For each active source, request the feed with `If-None-Match` and `If-Modified-Since` headers using the stored ETag and Last-Modified values. A 304 response costs almost nothing. Run a few requests in parallel with a short timeout and exponential backoff on failures.
+3. **Parse.** Convert RSS or Atom into a common article object. Service workers have no `DOMParser`, so use `fast-xml-parser`, or an offscreen document if HTML parsing is needed.
+4. **Normalize.** Canonicalize the URL (remove `utm_*` and similar tracking parameters, resolve redirects, lowercase the host), strip HTML from the excerpt, cap it at about 300 characters, and read the publish date.
+5. **Deduplicate.** An article is the same if its canonical URL matches, or its feed GUID matches, or its normalized title matches another item from the last 3 days.
+6. **Match topics.** Apply your include and exclude rules to the title and excerpt, and attach the matching topic labels.
+7. **Score and store.** Compute a rank, write new items to IndexedDB, update the unread badge, and send the daily digest notification if it is due.
+8. **Render.** The New Tab page reads from IndexedDB only, so it opens instantly and works offline.
+
+### Ranking, kept simple and explainable
+
+Rank = recency + source weight you set + number of topic matches + a small boost for items several of your sources link to. No hidden behavior, and a "Why am I seeing this?" tooltip lists the rules that fired.
+
+### Retention and storage hygiene
+
+- Keep unread and saved items; remove read, unsaved items after 30 days by default.
+- Store only title, link, excerpt, image URL, dates and state. Never store full article text, which respects publishers and keeps storage small.
+- Reader view fetches the article live when you ask for it and does not persist it.
+
+### Data model
+
+| Entity | Key fields | Notes |
+|---|---|---|
+| Source | id, type, title, feedUrl, siteUrl, icon, groupId, weight, active, etag, lastModified, lastFetchedAt, lastError | One row per followed source |
+| Group | id, name, order | Folders for sources |
+| Topic | id, name, includeTerms, excludeTerms, color | Keyword rules |
+| Article | id, sourceId, canonicalUrl, title, excerpt, imageUrl, publishedAt, fetchedAt, topicIds, score | The cache. Safe to wipe and refetch |
+| ArticleState | articleId, status (unread, read, hidden), saved, note, notionPageId, savedAt, readAt | The only data that is hard to recreate |
+| Settings | fetchIntervalMinutes, digestTime, retentionDays, notionDatabaseId, aiEnabled | Small, synced through chrome.storage.sync except secrets |
+
+Sources, groups, topics and settings are small and go to `chrome.storage.sync`. Articles and states stay in IndexedDB. Secrets such as the Notion token are never synced; they stay in `chrome.storage.local`.
+
+---
+
+## 6. Notion archive and optional Supabase sync
+
+### Role of each store
+
+| Store | Holds | Source of truth for | Needed in MVP |
+|---|---|---|---|
+| IndexedDB | Article cache, read state | Today's feed | Yes |
+| chrome.storage.sync | Sources, groups, topics, settings | Your configuration | Yes |
+| Notion database | Saved articles, notes, status, highlights | Your long-term reading archive | Phase 2 |
+| Supabase | Same state, mirrored across browsers | Nothing new, it only mirrors | No |
+
+### Notion database design
+
+Create one database called "Reading Hub" with these properties.
+
+| Property | Type | Filled by |
+|---|---|---|
+| Title | Title | Extension |
+| URL | URL | Extension |
+| Source | Select | Extension |
+| Topics | Multi-select | Extension |
+| Status | Select: Unread, Reading, Done | Extension and you |
+| Saved on | Date | Extension |
+| Read on | Date | Extension when status becomes Done |
+| Rating | Select: 1 to 5 | You |
+| Key takeaway | Text | You or AI |
+| Content idea | Checkbox | You, for the content brand |
+
+Your note and any highlights go in the page body as a callout and quote blocks, so the properties stay clean for filtering.
+
+Useful views to set up in Notion: Unread queue, Done this month, By topic (board), and Content ideas.
+
+### Connection method
+
+1. In Notion, create an internal integration and copy its token.
+2. Share the Reading Hub database with that integration.
+3. Paste the token and the database ID in the extension's options page. The token stays in `chrome.storage.local`.
+
+The extension calls the Notion API directly from its background worker. This works because the manifest lists `https://api.notion.com/*` as a host permission, which lets extension code skip the browser's CORS restriction. A proxy server is not needed for a personal extension. A proxy only becomes necessary if you publish the extension for other people and want a one-click Notion login (OAuth), because that flow needs a client secret that must not ship inside the extension.
+
+### Sync behavior with Notion
+
+- Save: create a page, store its ID in `ArticleState.notionPageId`.
+- Before creating, query the database by URL to avoid duplicates.
+- Status changes update the same page. Notion allows only a few requests per second on average, so queue writes and retry on a rate-limit response.
+- If Notion is unreachable, keep the save locally with a "pending sync" flag and retry later. Local save never waits on the network.
+
+### When Supabase is actually worth adding
+
+Skip it in the MVP. Add it only if you need read and saved state shared between browsers beyond what Chrome sync gives you, or you decide to let other people use the extension.
+
+- Auth: email magic link or Google, through Supabase Auth.
+- Tables: `sources`, `topics`, `article_state`, each with a `user_id` and row-level security so a user can only read their own rows.
+- Sync only configuration and state, never the article cache.
+- Be aware that free Supabase projects can be paused after a period of inactivity, so the extension must keep working fully offline and treat sync as a bonus.
+
+---
+
+## 7. AI enhancements, privacy and risks
+
+### Optional AI layer
+
+AI is off by default and never required. When enabled, it only receives the title and excerpt of an article, never your notes or tokens.
+
+- **Three-line summary** of an item, generated on demand and cached.
+- **Auto-tags** suggested when you save, which you can accept or edit.
+- **Digest ranking**, where AI picks the 10 most relevant items from your unread list.
+- **Thread or post draft** from a saved article, in your voice, for your content brand.
+
+Use a free-tier API key that you paste in settings, or an on-device model where the browser provides one. Cache results so each article costs at most one call.
+
+### Privacy and security
+
+- Request only the permissions the MVP needs: storage, alarms, notifications, side panel, and host access for the sources you add. Ask for each site's host permission at the moment you add that source, using optional host permissions, instead of requesting access to every site up front.
+- No analytics, no telemetry, no remote code.
+- Tokens and API keys live in `chrome.storage.local` and are never synced or logged.
+- Treat all feed content as untrusted: strip HTML to text for excerpts, never inject feed HTML into the page, and sanitize anything shown in reader view.
+- Always link to the original article. Store excerpts only.
+- Respect each site's terms and its robots rules for anything fetched beyond official feeds.
+
+### Risks and mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| A feed URL changes or disappears | Source silently stops updating | Per-source error badge, weekly health check, re-run feed discovery on failure |
+| Service worker is stopped before finishing | Missed or partial fetch | Short idempotent jobs, resume from stored state on the next alarm |
+| X page layout changes | Collector breaks | Keep it isolated and optional, easy to disable, fail with a clear message |
+| Feed overload | Feed becomes noisy again | Default daily cap per source, mute rules, topic-only mode |
+| IndexedDB grows too large | Slower extension | Retention policy, excerpt-only storage, a visible storage meter |
+| Notion rate limits or outage | Saves feel slow or fail | Local-first save, background queue with retry |
+| Codex produces tangled code | Hard to extend later | Small phases, typed adapters, tests on real feed fixtures, written rules in AGENTS.md |
+
+---
+
+## 8. Roadmap and build plan for Codex
+
+### Phases and exit criteria
+
+| Phase | Scope | Done when | Rough effort |
+|---|---|---|---|
+| 0. Setup | Repo, WXT or CRXJS, React, Tailwind, TypeScript, lint, tests, empty New Tab page | Extension loads unpacked in Chrome and shows a blank themed page | 1 evening |
+| 1. MVP | Add RSS sources, background fetch, IndexedDB, feed UI, read and save, groups, OPML import and export | You use it every morning for a week with 10 real sources | 4 to 7 days |
+| 2. Smart | Topic rules, mute, dedupe polish, keyboard shortcuts, side panel reader, Notion save and status sync, daily digest | Saving to Notion takes one keypress and survives going offline | 5 to 8 days |
+| 3. Extras | Highlights, X list collector, optional AI, thread draft, optional Supabase sync | Each extra can be switched off without affecting the core | Open ended |
+| 4. Publish (optional) | Privacy page, store listing, Notion OAuth through a tiny proxy | Other people can install and connect their own Notion | Later |
+
+### Suggested repository layout
+
+```
+/src
+  /background   alarms, fetch pipeline, notifications
+  /adapters     one file per source type (rss, youtube, reddit, x-list)
+  /core         normalize, dedupe, topics, ranking (pure functions, fully tested)
+  /db           Dexie schema and queries
+  /notion       API client, mapping, sync queue
+  /ui           newtab, sidepanel, popup, options
+  /test/fixtures  saved real feeds used by tests
+AGENTS.md
+PRD.md
+```
+
+### AGENTS.md rules to give Codex
+
+- Manifest V3, TypeScript strict mode, React function components, Tailwind for styling.
+- No remote code, no analytics, no new permissions without asking.
+- The background worker must be stateless and idempotent. State lives in IndexedDB.
+- All source types implement one `SourceAdapter` interface. Core logic stays in pure, tested functions.
+- Every fetch has a timeout, error handling and a per-source error state.
+- Feed content is untrusted. Never render feed HTML directly.
+- After each task: run the build, run tests, and describe how to verify it manually.
+
+### Prompt sequence (one feature per prompt)
+
+1. Scaffold the extension with a New Tab page, an options page and storage helpers. Nothing else.
+2. Add the Dexie schema and the Source CRUD UI with feed auto-detection from a pasted URL.
+3. Add the background fetch pipeline for RSS and Atom with conditional requests and a test using fixture feeds.
+4. Build the feed UI with cards, unread and read state, and filters.
+5. Add save for later with notes, groups, and OPML import and export.
+6. Add topics, mute rules and deduplication, with unit tests on the pure functions.
+7. Add keyboard shortcuts, the side panel and reader view.
+8. Add the Notion client, the settings screen and the save and status sync queue.
+9. Add the daily digest and notifications.
+10. Add optional extras one at a time: highlights, X list collector, AI, Supabase.
+
+Test each step in Chrome before the next prompt. Do not ask for X, Notion or AI before the feed works end to end.
+
+### Ready-to-paste first prompt
+
+```
+Read AGENTS.md and PRD.md first.
+
+Task: scaffold a Chrome Manifest V3 extension using WXT (or CRXJS), React,
+TypeScript (strict), Vite and Tailwind.
+
+Include only:
+- A New Tab page that renders "Personal News Hub" with dark mode support.
+- An options page with a placeholder "Sources" tab.
+- Storage helpers: a typed wrapper for chrome.storage.sync and chrome.storage.local.
+- ESLint, Prettier and Vitest configured.
+
+Do not add any feature beyond this. Do not add permissions other than "storage".
+When done: run the build, run tests, and tell me exactly how to load the
+extension unpacked in Chrome and what I should see.
+```
+
+---
+
+## 9. Open questions
+
+- [ ] Chrome only, or Firefox too? (Default: Chrome, Firefox later.)
+- [ ] Should New Tab be replaced, or do you prefer a button that opens the feed in its own tab? (Default: replace New Tab, with an option to turn it off.)
+- [ ] Personal tool or public release? (Default: personal. A public release adds Notion OAuth, a privacy policy and a store listing.)
+- [ ] Which 10 sources and 5 topics should the MVP be tested with?
+- [ ] Do you want articles in Arabic as well as English, so the feed supports right-to-left text from the start? (Default: yes, it is cheap to add early.)

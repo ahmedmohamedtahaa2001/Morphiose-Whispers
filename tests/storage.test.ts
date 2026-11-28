@@ -1,0 +1,67 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { addSource, removeSource, updateSource, upsertArticle, updateArticleState } from '../src/infra/storage/repositories';
+import Dexie from 'dexie';
+import { db, SignalDatabase } from '../src/infra/storage/db';
+
+describe('local storage repositories', () => {
+  beforeEach(async () => { await db.delete(); await db.open(); });
+
+  it('persists only validated public sources', async () => {
+    const source = await addSource({ feedUrl: 'https://example.com/feed.xml', siteUrl: 'https://example.com', displayName: 'Example', type: 'rss' });
+    expect(source.enabled).toBe(true);
+    expect(await db.sources.count()).toBe(1);
+  });
+
+  it('supports disabling and removing an approved source', async () => {
+    const source = await addSource({ feedUrl: 'https://example.com/feed.xml', siteUrl: 'https://example.com', displayName: 'Example', type: 'rss' });
+    await updateSource(source.id, { enabled: false });
+    expect((await db.sources.get(source.id))?.enabled).toBe(false);
+    await removeSource(source.id);
+    expect(await db.sources.get(source.id)).toBeUndefined();
+  });
+
+  it('creates default article state and preserves it during article upserts', async () => {
+    const article = { id: 'article-1', canonicalUrl: 'https://example.com/story', title: 'A story', fetchedAt: 1, sourceIds: ['source-1'], matchedTopicIds: [], matchedReasons: [], score: 1 };
+    await upsertArticle(article);
+    await updateArticleState(article.id, { saved: true });
+    expect((await db.articleStates.get(article.id))?.saved).toBe(true);
+  });
+
+  it('updates article state without deleting the article', async () => {
+    await upsertArticle({ id: 'article-2', canonicalUrl: 'https://example.com/2', title: 'Two', fetchedAt: 1, sourceIds: [], matchedTopicIds: [], matchedReasons: [], score: 0 });
+    await updateArticleState('article-2', { state: 'read' });
+    expect(await db.articles.get('article-2')).toBeTruthy();
+  });
+
+  it('supports reversible hidden state without deleting the article', async () => {
+    await upsertArticle({ id: 'article-hidden', canonicalUrl: 'https://example.com/hidden', title: 'Hidden', fetchedAt: 1, sourceIds: [], matchedTopicIds: [], matchedReasons: [], score: 0 });
+    await updateArticleState('article-hidden', { state: 'hidden' });
+    expect((await db.articleStates.get('article-hidden'))?.state).toBe('hidden');
+    await updateArticleState('article-hidden', { state: 'unread' });
+    expect((await db.articleStates.get('article-hidden'))?.state).toBe('unread');
+    expect(await db.articles.get('article-hidden')).toBeTruthy();
+  });
+
+  it('deduplicates by canonical URL while retaining source provenance', async () => {
+    const base = { canonicalUrl: 'https://example.com/shared', title: 'Shared', fetchedAt: 1, matchedTopicIds: [], matchedReasons: [], score: 1 };
+    await upsertArticle({ ...base, id: 'a', sourceIds: ['source-a'] });
+    await upsertArticle({ ...base, id: 'b', sourceIds: ['source-b'] });
+    expect(await db.articles.count()).toBe(1);
+    expect((await db.articles.toArray())[0]?.sourceIds).toEqual(['source-a', 'source-b']);
+  });
+
+  it('migrates publisher tags from a real v8 database without touching article state', async () => {
+    const name = `signal-tags-${crypto.randomUUID()}`;
+    const legacy = new Dexie(name);
+    legacy.version(8).stores({ articles: 'id, canonicalUrl, fetchedAt, score, clusterId, *sourceIds, *matchedTopicIds', articleStates: 'articleId', sources: 'id', topics: 'id', settings: 'id', fetchRuns: 'id', syncOutbox: 'id', digests: 'id', searchIndex: 'id', signals: 'id', articleContent: 'articleId' });
+    await legacy.open();
+    await legacy.table('articles').put({ id: 'tagged', canonicalUrl: 'https://example.com/tagged', title: 'Tagged', fetchedAt: 1, sourceIds: [], matchedTopicIds: [], matchedReasons: [], score: 1, tags: [' Commerce ', '', 'Commerce', 42] });
+    await legacy.table('articleStates').put({ articleId: 'tagged', state: 'read', saved: true, lastUpdatedAt: 2 });
+    legacy.close();
+    const migrated = new SignalDatabase(name);
+    await migrated.open();
+    expect((await migrated.articles.get('tagged'))?.tags).toEqual(['Commerce']);
+    expect(await migrated.articleStates.get('tagged')).toMatchObject({ state: 'read', saved: true });
+    await migrated.delete();
+  });
+});
