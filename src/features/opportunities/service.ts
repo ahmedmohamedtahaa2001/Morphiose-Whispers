@@ -1,4 +1,4 @@
-import { canonicalJobUrl, dedupeJobs, normalizeJob, normalizeJobText, scoreJobMatch, type JobDraft } from '../../core/jobs';
+import { canonicalJobUrl, dedupeJobs, MATCHING_VERSION, normalizeJob, normalizeJobText, scoreJobMatch, type JobDraft } from '../../core/jobs';
 import { db } from '../../infra/storage/db';
 import { validateSourceUrl } from '../../core/source-url';
 import type { Job, JobSource } from '../../infra/storage/types';
@@ -8,13 +8,27 @@ import { redditAdapter } from './adapters/reddit';
 import { remotiveAdapter } from './adapters/remotive';
 import { remoteOkAdapter } from './adapters/remoteok';
 import { weWorkRemotelyAdapter } from './adapters/weworkremotely';
+import { himalayasAdapter } from './adapters/himalayas';
+import { workingNomadsAdapter } from './adapters/workingnomads';
+import { marketplaceAdapter } from './adapters/marketplace';
 import type { SourceAdapter } from './adapters/types';
 
-const adapters: Record<JobSource['adapter'], SourceAdapter> = { wwr: weWorkRemotelyAdapter, remotive: remotiveAdapter, remoteok: remoteOkAdapter, reddit: redditAdapter, rss: manualRssAdapter };
+const adapters: Record<JobSource['adapter'], SourceAdapter> = { wwr: weWorkRemotelyAdapter, remotive: remotiveAdapter, remoteok: remoteOkAdapter, reddit: redditAdapter, rss: manualRssAdapter, himalayas: himalayasAdapter, workingnomads: workingNomadsAdapter, marketplace: marketplaceAdapter };
 
 export async function ensureOpportunityDefaults(): Promise<void> {
   await db.transaction('rw', db.jobSources, db.opportunitySettings, db.jobs, async () => {
-    for (const source of DEFAULT_JOB_SOURCES) if (!(await db.jobSources.get(source.id))) await db.jobSources.add(source);
+    for (const source of DEFAULT_JOB_SOURCES) {
+      const existing = await db.jobSources.get(source.id);
+      if (!existing) await db.jobSources.add(source);
+      // Ship-time metadata only; the user's enabled/endpoint choices are left alone.
+      else {
+        const patch: Partial<JobSource> = {};
+        if (Boolean(existing.recommended) !== Boolean(source.recommended)) patch.recommended = source.recommended ?? false;
+        // Fix shipped endpoints that were wrong (Remotive "software-dev" silently returned the default list) without touching user-added feeds.
+        if (existing.endpoint === 'https://remotive.com/api/remote-jobs?category=software-dev' || (existing.id === 'reddit-hiring-boards' && existing.endpoint !== source.endpoint)) { patch.endpoint = source.endpoint; patch.displayName = source.displayName; patch.etag = undefined; patch.lastModified = undefined; patch.lastError = undefined; }
+        if (Object.keys(patch).length) await db.jobSources.update(source.id, patch);
+      }
+    }
     const settings = await db.opportunitySettings.get('opportunities');
     if (!settings) await db.opportunitySettings.add(defaultOpportunitySettings());
     else {
@@ -35,9 +49,9 @@ export async function ensureOpportunityDefaults(): Promise<void> {
     }
     // Re-score previously saved records once after matcher changes so old
     // classifications do not keep filtering out valid jobs indefinitely.
-    const outdatedJobs = await db.jobs.filter((job) => job.matchingVersion !== 3).toArray();
+    const outdatedJobs = await db.jobs.filter((job) => job.matchingVersion !== MATCHING_VERSION).toArray();
     for (const oldJob of outdatedJobs) {
-      const refreshed = normalizeJob({ ...oldJob, track: undefined, region: undefined, jobType: undefined });
+      const refreshed = normalizeJob({ ...oldJob, track: undefined, region: undefined, jobType: undefined, eligibility: undefined, eligibilityNote: undefined, flags: undefined, payAnnualUsd: undefined, payPeriod: undefined });
       await db.jobs.put({ ...refreshed, id: oldJob.id, sourceIds: oldJob.sourceIds?.length ? oldJob.sourceIds : [oldJob.sourceId] });
     }
   });
@@ -92,7 +106,7 @@ export async function refreshOpportunitySources(options: { fetchImpl?: typeof fe
             if (!(duplicate.sourceIds ?? [duplicate.sourceId]).includes(source.id)) sourceJobCount++;
             const combined: Job = { ...duplicate, title: duplicate.matchScore >= job.matchScore ? duplicate.title : job.title, snippet: [duplicate.snippet, job.snippet].filter(Boolean).join(' ').slice(0, 1200) || undefined, tags: [...new Set([...duplicate.tags, ...job.tags])], track: [...new Set([...duplicate.track, ...job.track])], sourceIds: [...new Set([...(duplicate.sourceIds ?? [duplicate.sourceId]), source.id])], postedAt: Math.max(duplicate.postedAt ?? 0, job.postedAt ?? 0) || undefined };
             const score = scoreJobMatch(combined);
-            const merged: Job = { ...combined, matchScore: score.score, matchReasons: score.reasons };
+            const merged: Job = { ...combined, matchScore: score.score, fitRaw: score.raw, matchReasons: score.reasons };
             await db.jobs.put(merged);
           } else {
             await db.jobs.put(job);
@@ -115,4 +129,9 @@ export async function refreshOpportunitySources(options: { fetchImpl?: typeof fe
     }
   }
   return { total, failures: results.filter((result) => Boolean(result.error)).length, sources: results };
+}
+
+/** The one-click "Remote & freelance" starter pack. */
+export function recommendedSources(sources: JobSource[]): JobSource[] {
+  return sources.filter((source) => source.recommended && !source.enabled);
 }

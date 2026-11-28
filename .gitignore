@@ -5,3 +5,12 @@ coverage
 playwright-report
 test-results
 .DS_Store
+.playwright-mcp
+
+# Android app (Capacitor) web build output
+mobile/dist/
+
+# Signing keys must never be committed (Android only installs updates signed with the same key)
+*.jks
+*.keystore
+keystore.properties

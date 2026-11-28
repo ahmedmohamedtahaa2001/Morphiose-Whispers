@@ -1,5 +1,6 @@
 import { db } from '../../infra/storage/db';
 import { recordDailyActivity } from '../recap';
+import { invalidateTasteProfile } from './taste';
 import type { Article, BehaviorSignal, BehaviorSignalKind } from '../../infra/storage/types';
 
 export const AFFINITY_MIN = 0.5;
@@ -11,6 +12,7 @@ export async function recordBehaviorSignal(articleId: string, kind: BehaviorSign
   const signal: BehaviorSignal = { id, articleId, kind, count: (current?.count ?? 0) + 1, ...(dwellBucket === undefined ? {} : { dwellBucket }), updatedAt: Date.now() };
   await db.signals.put(signal);
   await recordDailyActivity(kind);
+  invalidateTasteProfile();
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('signal-taste-changed'));
   if ((kind === 'more_like_this' || kind === 'less_like_this') && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('signal-similarity-filter', { detail: { articleId, mode: kind === 'more_like_this' ? 'more' : 'less' } }));

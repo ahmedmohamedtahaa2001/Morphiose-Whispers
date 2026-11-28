@@ -41,16 +41,46 @@ export function conventionalFeedLinks(pageUrl: string): FeedLink[] {
     `${path}/rss`,
     `${path}/feed.xml`,
     `${path}/atom.xml`,
+    `${path}/rss.xml`,
     '/feed',
     '/rss',
     '/feed.xml',
     '/atom.xml',
+    '/rss.xml',
+    '/index.xml',
   ];
   return [...new Set(paths)].map((candidate): FeedLink => ({ url: new URL(candidate || '/', origin).href, type: candidate.includes('atom') ? 'atom' : 'rss' }));
 }
 
+/**
+ * Feed locations that platforms use by convention, derived from the page URL alone:
+ * Substack (`/feed`), Medium publications and tags, DEV tags, Reddit communities,
+ * GitHub releases and YouTube channels. Candidates only — callers still validate.
+ */
+export function platformFeedUrl(pageUrl: string): string | undefined {
+  const validated = validateSourceUrl(pageUrl);
+  if (!validated.ok) return undefined;
+  const url = validated.url;
+  const host = url.hostname.replace(/^www\./, '');
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (host === 'medium.com') {
+    if (parts[0] === 'feed') return url.href;
+    if (parts[0] === 'tag' && parts[1]) return `https://medium.com/feed/tag/${parts[1]}`;
+    if (parts[0]) return `https://medium.com/feed/${parts[0]}`;
+  }
+  if (host === 'dev.to') {
+    if (parts[0] === 't' && parts[1]) return `https://dev.to/feed/tag/${parts[1]}`;
+    if (parts[0] && parts[0] !== 'feed') return `https://dev.to/feed/${parts[0]}`;
+  }
+  if (host === 'reddit.com' && parts[0] === 'r' && parts[1]) return `https://www.reddit.com/r/${parts[1]}/.rss`;
+  if (host === 'github.com' && parts.length >= 2) return `https://github.com/${parts[0]}/${parts[1]}/releases.atom`;
+  if (host.endsWith('.substack.com')) return `${url.origin}/feed`;
+  return undefined;
+}
+
 export function rankedFeedCandidates(html: string, pageUrl: string): FeedLink[] {
-  const declared = discoverFeedLinks(html, pageUrl);
+  const platform = platformFeedUrl(pageUrl);
+  const declared = [...(platform ? [{ url: platform, type: 'rss' as const }] : []), ...discoverFeedLinks(html, pageUrl).filter((link) => link.url !== platform)];
   const declaredUrls = new Set(declared.map((link) => link.url));
   return [...declared, ...conventionalFeedLinks(pageUrl).filter((link) => !declaredUrls.has(link.url))];
 }

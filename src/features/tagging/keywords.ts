@@ -55,9 +55,31 @@ function includesPhrase(text: string, phrase: string): boolean {
   return normalized.length > 0 && ` ${text} `.includes(` ${normalized} `);
 }
 
+// Precomputed once: normalized label/alias -> concept, and each concept's normalized aliases.
+let conceptIndex: Map<string, TagConcept> | undefined;
+const normalizedAliases = new Map<TagConcept, string[]>();
+function conceptLookup(): Map<string, TagConcept> {
+  if (!conceptIndex) {
+    conceptIndex = new Map();
+    for (const concept of concepts) {
+      normalizedAliases.set(concept, concept.aliases.map((alias) => normalizeText(alias)).filter(Boolean));
+      for (const alias of [concept.label, ...concept.aliases]) { const key = normalizeText(alias); if (key && !conceptIndex.has(key)) conceptIndex.set(key, concept); }
+    }
+  }
+  return conceptIndex;
+}
+
 function conceptForTag(tag: string): TagConcept | undefined {
-  const key = normalizeText(tag);
-  return concepts.find((concept) => [concept.label, ...concept.aliases].some((alias) => normalizeText(alias) === key));
+  return conceptLookup().get(normalizeText(tag));
+}
+
+/** Curated concept tags only (no ad-hoc phrase extraction) — the cheap path for the interest model. */
+export function conceptTags(input: { title: string; excerpt?: string; categories?: string[] }): string[] {
+  const text = ` ${normalizeText(`${input.title} ${input.excerpt ?? ''}`)} `;
+  conceptLookup();
+  const found = concepts.filter((concept) => normalizedAliases.get(concept)!.some((alias) => text.includes(` ${alias} `))).map((concept) => concept.label);
+  const fromCategories = (input.categories ?? []).map((category) => conceptForTag(category)?.label).filter((label): label is string => Boolean(label));
+  return [...new Set([...fromCategories, ...found])];
 }
 
 /** True for curated concept tags (e.g. Shopify, SEO), false for ad-hoc title phrases. */
@@ -115,7 +137,7 @@ export function suggestArticleTags(input: { title: string; excerpt?: string; cat
         const parts = tokens.slice(index, index + size);
         if (parts.some((token) => token.length < 2 || excludedWords.has(token))) break;
         const phrase = parts.join(' ');
-        if (phrase.length < 3 || concepts.some((concept) => [concept.label, ...concept.aliases].some((alias) => normalizeText(alias) === phrase))) continue;
+        if (phrase.length < 3 || conceptLookup().has(phrase)) continue;
         const entry = phraseScores.get(phrase) ?? { score: 0, firstIndex: index };
         const positionBoost = titleField ? Math.max(0, 2 - index * 0.15) : 0;
         const lengthBoost = size > 1 ? 1 + (size - 1) * 0.65 : 0;

@@ -32,6 +32,18 @@ describe('SignalShell', () => {
     expect(screen.getByRole('heading', { name: 'Opportunity sources' })).toBeInTheDocument();
   });
 
+  it('opens Product Hunting, adds a keyword with its Chinese translation, and lists the stores', async () => {
+    render(<SignalShell surface="dashboard" />);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Reading views' })).getByRole('button', { name: 'Product Hunting' }));
+    expect(await screen.findByRole('heading', { name: 'Product Hunting' })).toBeInTheDocument();
+    expect(await screen.findByText('Made-in-China')).toBeInTheDocument();
+    expect(screen.getByText(/^DHgate/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Product keyword' }), { target: { value: 'magnetic phone holder' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText(/Chinese stores will search "磁吸手机支架"/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /magnetic phone holder/ })).toBeInTheDocument();
+  });
+
   it('focuses search with slash without hijacking selects or modifier shortcuts', () => {
     render(<SignalShell surface="dashboard" />);
     const select = screen.getByRole('combobox', { name: 'Filter by website' });

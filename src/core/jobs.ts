@@ -1,14 +1,17 @@
+import { engagementType, parsePay, redFlags, remoteEligibility, toUsd, type RankedJob } from './opportunity-intel';
 import type { Job, OpportunityJobType, OpportunityRegion, OpportunitySettings, OpportunityTrack, OpportunityWorkMode } from '../infra/storage/types';
 
+export const MATCHING_VERSION = 4;
+export type OpportunityView = OpportunityRegion | 'radar';
 export type JobDraft = Omit<Job, 'id' | 'sourceIds' | 'track' | 'region' | 'workMode' | 'jobType' | 'tags' | 'matchScore' | 'matchReasons' | 'dedupeKey'> & {
   track?: OpportunityTrack[]; region?: OpportunityRegion; workMode?: OpportunityWorkMode; jobType?: OpportunityJobType; tags?: string[];
 };
 
 const TRACK_TERMS: Record<OpportunityTrack, string[]> = {
-  shopify: ['shopify', 'شوبيفاي', 'liquid', 'shopify plus', 'shopify hydrogen', 'shopify theme', 'theme developer', 'theme development', 'storefront', 'headless commerce', 'ecommerce developer', 'e-commerce developer', 'ecommerce engineer', 'ecommerce web developer', 'ecommerce specialist', 'online store', 'checkout extensibility', 'shopify app developer', 'shopify partner', 'commerce developer', 'مطور شوبيفاي', 'متجر شوبيفاي', 'مطور متجر إلكتروني', 'تجارة إلكترونية', 'cro'],
-  media_buying: ['media buyer', 'media buying', 'media planner', 'media planning', 'media strategist', 'paid media', 'paid social', 'paid search', 'performance marketing', 'performance marketer', 'growth marketer', 'growth marketing', 'digital marketer', 'digital marketing', 'digital marketing specialist', 'ads manager', 'paid ads specialist', 'advertising manager', 'advertising specialist', 'ad operations', 'meta ads', 'facebook ads', 'tiktok ads', 'google ads', 'ppc', 'sem', 'ua manager', 'user acquisition', 'customer acquisition', 'demand generation', 'creative strategist', 'creative testing', 'email marketing', 'lifecycle marketing', 'marketing automation', 'marketing operations', 'media buyer مصر', 'ميديا باير', 'ميديا باينج', 'مسوق رقمي', 'مسوق إلكتروني', 'التسويق الرقمي', 'إعلانات ممولة', 'مدير حملات إعلانية', 'أخصائي إعلانات', 'شراء إعلانات', 'التسويق الإلكتروني'],
-  vibe_coding: ['vibe coding', 'ai builder', 'ai app builder', 'ai developer', 'ai automation', 'ai workflow', 'no code', 'no-code', 'low code', 'low-code', 'prompt engineer', 'prompt engineering', 'ai product builder', 'ai prototyping', 'rapid prototyping', 'cursor', 'lovable', 'bolt', 'v0', 'replit', 'mvp builder', 'automation engineer', 'automation specialist', 'ai assisted', 'generative ai', 'llm application', 'مهندس أوامر', 'هندسة الأوامر', 'مطور ذكاء اصطناعي', 'أتمتة الذكاء الاصطناعي', 'برمجة بدون كود'],
-  other_dev: ['react', 'react js', 'react.js', 'javascript', 'typescript', 'frontend', 'front end', 'front-end', 'frontend engineer', 'frontend developer', 'ui engineer', 'ui developer', 'web engineer', 'web developer', 'software engineer', 'software developer', 'full stack', 'full-stack', 'next js', 'tailwind', 'bootstrap', 'html', 'css', 'git', 'مطور واجهات أمامية', 'مطور واجهة أمامية', 'مطور فرونت اند', 'مطور ويب', 'مهندس برمجيات', 'مطور برمجيات'],
+  shopify: ['shopify', 'شوبيفاي', 'liquid', 'shopify plus', 'shopify hydrogen', 'shopify theme', 'theme developer', 'theme development', 'storefront', 'headless commerce', 'ecommerce developer', 'e-commerce developer', 'ecommerce engineer', 'ecommerce web developer', 'ecommerce specialist', 'online store', 'checkout extensibility', 'shopify app developer', 'shopify partner', 'commerce developer', 'مطور شوبيفاي', 'متجر شوبيفاي', 'مطور متجر إلكتروني', 'تجارة إلكترونية', 'متجر الكتروني', 'متجر إلكتروني', 'شوبيفاي', 'سلة', 'منصة زد', 'ووكومرس', 'woocommerce', 'cro'],
+  media_buying: ['مسوق الكتروني', 'مسوق إلكتروني', 'مسوق رقمي', 'تسويق الكتروني', 'تسويق إلكتروني', 'تسويق رقمي', 'خطة تسويق', 'ادارة حملات', 'إدارة حملات', 'ميديا باير', 'اعلانات ممولة', 'إعلانات ممولة', 'حملات اعلانية', 'حملات إعلانية', 'اعلانات فيسبوك', 'إعلانات فيسبوك', 'اعلانات جوجل', 'إعلانات جوجل', 'اعلانات تيك توك', 'facebook marketing', 'google adwords', 'media buyer', 'media buying', 'media planner', 'media planning', 'media strategist', 'paid media', 'paid social', 'paid search', 'performance marketing', 'performance marketer', 'growth marketer', 'growth marketing', 'digital marketer', 'digital marketing', 'digital marketing specialist', 'ads manager', 'paid ads specialist', 'advertising manager', 'advertising specialist', 'ad operations', 'meta ads', 'facebook ads', 'tiktok ads', 'google ads', 'ppc', 'sem', 'ua manager', 'user acquisition', 'customer acquisition', 'demand generation', 'creative strategist', 'creative testing', 'email marketing', 'lifecycle marketing', 'marketing automation', 'marketing operations', 'media buyer مصر', 'ميديا باير', 'ميديا باينج', 'مسوق رقمي', 'مسوق إلكتروني', 'التسويق الرقمي', 'إعلانات ممولة', 'مدير حملات إعلانية', 'أخصائي إعلانات', 'شراء إعلانات', 'التسويق الإلكتروني'],
+  vibe_coding: ['n8n', 'make com', 'zapier', 'chatbot', 'شات بوت', 'بوت ذكاء اصطناعي', 'أتمتة', 'ai agent', 'وكيل ذكاء اصطناعي', 'vibe coding', 'ai builder', 'ai app builder', 'ai developer', 'ai automation', 'ai workflow', 'no code', 'no-code', 'low code', 'low-code', 'prompt engineer', 'prompt engineering', 'ai product builder', 'ai prototyping', 'rapid prototyping', 'cursor', 'lovable', 'bolt', 'v0', 'replit', 'mvp builder', 'ai automation specialist', 'ai assisted', 'generative ai', 'llm application', 'مهندس أوامر', 'هندسة الأوامر', 'مطور ذكاء اصطناعي', 'أتمتة الذكاء الاصطناعي', 'برمجة بدون كود'],
+  other_dev: ['تطوير تطبيق', 'برمجة تطبيق', 'انشاء تطبيق', 'إنشاء تطبيق', 'برمجة موقع', 'انشاء موقع', 'إنشاء موقع', 'رياكت', 'مطور مواقع', 'تطوير موقع', 'تصميم موقع', 'react', 'react js', 'react.js', 'javascript', 'typescript', 'frontend', 'front end', 'front-end', 'frontend engineer', 'frontend developer', 'ui engineer', 'ui developer', 'web engineer', 'web developer', 'full stack', 'full-stack', 'fullstack', 'next js', 'tailwind', 'bootstrap', 'html', 'css', 'git', 'مطور واجهات أمامية', 'مطور واجهة أمامية', 'مطور فرونت اند', 'مطور ويب', 'مهندس برمجيات', 'مطور برمجيات'],
 };
 
 const TRACK_QUERIES: Record<OpportunityTrack, string[]> = {
@@ -29,7 +32,7 @@ export function buildOpportunitySearchQuery(track?: OpportunityTrack, region?: O
   return [...terms, ...localTerms].map((term) => `"${term}"`).join(' OR ');
 }
 export function normalizeJobText(value: string): string {
-  return value.normalize('NFKD').replace(/[\u0300-\u036f\u064B-\u065F\u0670\u0640]/g, '').toLocaleLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}+#]+/gu, ' ').trim().replace(/\s+/g, ' ');
+  return value.normalize('NFKD').replace(/[\u0300-\u036f\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLocaleLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}+#]+/gu, ' ').trim().replace(/\s+/g, ' ');
 }
 function hasPhrase(haystack: string, phrase: string): boolean { return ` ${normalizeJobText(haystack)} `.includes(` ${normalizeJobText(phrase)} `); }
 
@@ -79,17 +82,18 @@ export function canonicalJobUrl(value: string): string {
 export function jobDedupeKey(company: string, title: string, url: string): string { return `${normalizeJobText(company)}|${normalizeJobText(title)}|${canonicalJobUrl(url)}`; }
 
 const SKILL_GROUPS: Array<{ name: string; terms: string[]; weight: number }> = [
-  { name: 'Shopify & Liquid', terms: ['shopify', 'liquid', 'shopify plus', 'theme development', 'theme developer', 'storefront', 'section development', 'hydrogen', 'headless commerce', 'ecommerce developer', 'ecommerce engineer', 'checkout extensibility'], weight: 10 },
-  { name: 'Frontend & product engineering', terms: ['react', 'javascript', 'typescript', 'frontend', 'front end', 'front-end', 'web developer', 'software engineer', 'ui engineer', 'next js', 'full stack', 'html', 'css'], weight: 9 },
-  { name: 'Paid media & growth', terms: ['media buyer', 'media buying', 'paid media', 'paid social', 'paid search', 'performance marketing', 'growth marketing', 'meta ads', 'facebook ads', 'tiktok ads', 'google ads', 'ppc', 'sem', 'user acquisition', 'demand generation', 'creative testing'], weight: 9 },
-  { name: 'AI & automation building', terms: ['vibe coding', 'ai builder', 'ai developer', 'ai automation', 'ai workflow', 'no code', 'low code', 'prompt engineer', 'cursor', 'lovable', 'bolt', 'replit', 'mvp builder', 'rapid prototyping'], weight: 8 },
+  { name: 'Shopify & Liquid', terms: ['شوبيفاي', 'سلة', 'منصة زد', 'متجر الكتروني', 'woocommerce', 'shopify', 'liquid', 'shopify plus', 'theme development', 'theme developer', 'storefront', 'section development', 'hydrogen', 'headless commerce', 'ecommerce developer', 'ecommerce engineer', 'checkout extensibility'], weight: 10 },
+  // Generic 'software engineer' is deliberately absent: it matched Java/backend/SRE roles that are off-profile.
+  { name: 'Frontend & product engineering', terms: ['react', 'javascript', 'typescript', 'frontend', 'front end', 'front-end', 'web developer', 'ui engineer', 'next js', 'nextjs', 'vue', 'full stack', 'fullstack', 'html', 'css', 'tailwind'], weight: 9 },
+  { name: 'Paid media & growth', terms: ['مسوق الكتروني', 'تسويق الكتروني', 'تسويق رقمي', 'خطة تسويق', 'ادارة حملات', 'ميديا باير', 'اعلانات ممولة', 'حملات اعلانية', 'اعلانات فيسبوك', 'اعلانات جوجل', 'facebook marketing', 'google adwords', 'media buyer', 'media buying', 'paid media', 'paid social', 'paid search', 'performance marketing', 'growth marketing', 'meta ads', 'facebook ads', 'tiktok ads', 'google ads', 'ppc', 'sem', 'user acquisition', 'demand generation', 'creative testing'], weight: 9 },
+  { name: 'AI & automation building', terms: ['n8n', 'zapier', 'make com', 'chatbot', 'ai agent', 'شات بوت', 'اتمته', 'vibe coding', 'ai builder', 'ai developer', 'ai automation', 'ai workflow', 'no code', 'low code', 'prompt engineer', 'cursor', 'lovable', 'bolt', 'replit', 'mvp builder', 'rapid prototyping'], weight: 8 },
   { name: 'Lifecycle & marketing systems', terms: ['email marketing', 'lifecycle marketing', 'marketing automation', 'marketing operations', 'crm marketing'], weight: 7 },
   { name: 'Conversion optimization', terms: ['cro', 'conversion rate optimization', 'a b testing', 'experimentation'], weight: 5 },
   { name: 'Marketing analytics', terms: ['google analytics', 'tag manager', 'analytics', 'measurement', 'attribution'], weight: 4 },
 ];
 
 /** Deterministic, explainable fit score; no model/API calls or hidden ranking. */
-export function scoreJobMatch(job: Pick<Job, 'title' | 'snippet' | 'tags' | 'track'> & Partial<Pick<Job, 'region' | 'workMode'>>): { score: number; reasons: string[] } {
+export function scoreJobMatch(job: Pick<Job, 'title' | 'snippet' | 'tags' | 'track'> & Partial<Pick<Job, 'region' | 'workMode' | 'eligibility' | 'eligibilityNote' | 'jobType' | 'flags' | 'payAnnualUsd' | 'payPeriod' | 'salaryMin' | 'salaryMax' | 'salaryCurrency'>>): { score: number; raw: number; reasons: string[] } {
   const title = normalizeJobText(job.title);
   const detail = normalizeJobText(`${job.snippet ?? ''} ${job.tags.join(' ')}`);
   const reasons: string[] = [];
@@ -110,12 +114,45 @@ export function scoreJobMatch(job: Pick<Job, 'title' | 'snippet' | 'tags' | 'tra
   const matchedTracks = job.track.filter((track) => titleTracks.includes(track) || detailTracks.includes(track));
   const trackScore = matchedTracks.length ? (titleTracks.some((track) => matchedTracks.includes(track)) ? 25 : 18) : 0;
   if (matchedTracks.length) reasons.push(`Track fit: ${matchedTracks.join(', ').replaceAll('_', ' ')}`);
-  const locationScore = job.region === 'egypt' || job.region === 'mena' || job.region === 'remote' || job.workMode === 'remote' ? 20 : 0;
-  if (locationScore) reasons.push(job.region === 'egypt' ? 'Egypt location fit' : job.region === 'mena' ? 'MENA location fit' : 'Remote location fit');
+  // Location: "remote" only counts when the candidate is actually allowed to take it.
+  let locationScore = 0;
+  if (job.eligibility === 'restricted') reasons.push(`Not open to you: ${job.eligibilityNote ?? 'location-restricted'}`);
+  else if (job.eligibility === 'worldwide') { locationScore = 20; reasons.push('Open worldwide'); }
+  else if (job.eligibility === 'region_ok') { locationScore = 20; reasons.push(job.region === 'egypt' ? 'Egypt location fit' : job.eligibilityNote ?? 'Open to your region'); }
+  else if (job.region === 'egypt' || job.region === 'mena') { locationScore = 20; reasons.push(job.region === 'egypt' ? 'Egypt location fit' : 'MENA location fit'); }
+  else if (job.region === 'remote' || job.workMode === 'remote') { locationScore = 12; reasons.push('Remote (eligibility not stated)'); }
   else if (job.region === 'other' || job.workMode === 'onsite') reasons.push('Outside preferred region / work mode');
-  // Unknown location is not treated as a deal-breaker, but also earns no location points.
-  const score = Math.min(100, Math.round(skillScore + trackScore + locationScore));
-  return { score, reasons: reasons.slice(0, 5) };
+  // Engagement: freelance/contract work is a first-class goal, not a fallback.
+  const typeScore = job.jobType === 'freelance' || job.jobType === 'contract' || job.jobType === 'part_time' ? 4 : 0;
+  if (typeScore) reasons.push(job.jobType === 'freelance' ? 'Freelance project' : job.jobType === 'contract' ? 'Contract role' : 'Part-time');
+  // Pay transparency and level.
+  const annual = job.payAnnualUsd;
+  let payScore = 0;
+  if (annual !== undefined && annual > 0 && annual < 6000) { payScore = -8; reasons.push('Very low pay'); }
+  else if (annual !== undefined && annual >= 60_000) { payScore = 6; reasons.push('Strong pay'); }
+  else if (job.payPeriod === 'project' && (job.salaryMax ?? job.salaryMin)) {
+    // Compare in USD: "₹600–1,500" is a tiny budget even though the number looks large.
+    const budget = toUsd((job.salaryMax ?? job.salaryMin)!, job.salaryCurrency ?? 'USD');
+    if (budget < 50) { payScore = -6; reasons.push('Tiny budget'); }
+    else if (budget >= 750) { payScore = 5; reasons.push('Solid project budget'); }
+    else { payScore = 2; reasons.push('Budget disclosed'); }
+  }
+  else if (annual !== undefined || job.salaryMin || job.salaryMax) { payScore = 2; reasons.push('Pay disclosed'); }
+  const flagPenalty = redFlags(`${job.title} ${job.snippet ?? ''}`).penalty;
+  // Relevance gate: the *role* must be on-profile. A skill buried in the description of
+  // an analyst/compliance/sales/backend role is context, not a fit.
+  const titleRelevant = SKILL_GROUPS.some((group) => group.terms.some((term) => hasPhrase(title, term))) || titleTracks.length > 0;
+  const offStack = /\b(java|golang|go developer|rust|c\+\+|c#|\.net|dotnet|php|ruby|scala|kotlin|ios|android|swift|sre|site reliability|devops|data engineer|ml engineer|machine learning engineer|embedded|firmware|mainframe|cobol|sap|salesforce developer)\b/i.test(job.title) && !/\b(react|frontend|front end|front-end|shopify|javascript|typescript|full ?stack)\b/i.test(job.title);
+  const genericEngineering = /\b(software|engineer|developer|programmer|swe|web)\b/i.test(job.title) && !/\b(qa|quality assurance|test automation|tester)\b/i.test(job.title);
+  let gate = 0;
+  let cap = 100;
+  if (offStack || /\b(qa|quality assurance|test automation|tester)\b/i.test(job.title) && !titleRelevant) { gate = 25; reasons.push('Different tech stack'); }
+  else if (!titleRelevant && genericEngineering) { gate = 12; reasons.push('Generic engineering title — check the stack'); }
+  else if (!titleRelevant) { cap = 30; reasons.push('Role title off-profile'); }
+  if (job.flags?.length) reasons.unshift(`⚠ ${job.flags.join(', ')}`);
+  const raw = Math.round(Math.min(cap === 100 ? Infinity : cap, skillScore + trackScore + locationScore + typeScore + payScore - flagPenalty - gate));
+  const score = Math.max(0, Math.min(100, raw));
+  return { score, raw, reasons: reasons.slice(0, 6) };
 }
 
 export function normalizeJob(draft: JobDraft): Job {
@@ -125,10 +162,19 @@ export function normalizeJob(draft: JobDraft): Job {
   const tags = [...new Set((draft.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
   const workMode = draft.workMode ?? inferWorkMode(location, draft.snippet);
   const track = [...new Set([...(draft.track ?? []), ...classifyJobTrack(title, draft.snippet, tags)])];
-  const jobType = draft.jobType ?? inferJobType(title, draft.snippet);
+  const jobType = draft.jobType && draft.jobType !== 'unknown' ? draft.jobType : engagementType(title, draft.snippet, tags.join(' '));
   const region = draft.region ?? inferOpportunityRegion(location, draft.country, workMode);
-  const scored = scoreJobMatch({ title, snippet: draft.snippet, tags, track, region, workMode });
-  return { ...draft, id: `${draft.sourceId}:${canonicalJobUrl(draft.url)}`, sourceIds: [draft.sourceId], title, company, location, country: draft.country ? inferCountry(draft.country) ?? draft.country : inferCountry(location), tags, track, jobType, workMode, region, matchScore: scored.score, matchReasons: scored.reasons, dedupeKey: jobDedupeKey(company, title, draft.url), matchingVersion: 3 };
+  const eligibility = remoteEligibility({ title, location, snippet: draft.snippet, workMode, region, ...(draft.locationRestrictions ? { locationRestrictions: draft.locationRestrictions } : {}), ...(draft.timezoneRestrictions ? { timezoneRestrictions: draft.timezoneRestrictions } : {}) });
+  // Pay: structured salary when the source has it, otherwise parsed from the post ("$40/hr", "$500 budget").
+  const parsed = draft.salaryMin || draft.salaryMax ? undefined : parsePay(`${title} ${draft.snippet ?? ''}`);
+  const salaryMin = draft.salaryMin ?? parsed?.min;
+  const salaryMax = draft.salaryMax ?? parsed?.max;
+  const salaryCurrency = draft.salaryCurrency ?? parsed?.currency;
+  const payPeriod = draft.payPeriod ?? parsed?.period ?? (salaryMin || salaryMax ? ((salaryMax ?? salaryMin)! >= 10_000 ? 'year' : undefined) : undefined);
+  const payAnnualUsd = draft.payAnnualUsd ?? parsed?.annualUsd ?? (payPeriod === 'year' && (salaryCurrency ?? 'USD') === 'USD' ? Math.round(((salaryMin ?? salaryMax)! + (salaryMax ?? salaryMin)!) / 2) : undefined);
+  const { flags } = redFlags(`${title} ${draft.snippet ?? ''}`);
+  const scored = scoreJobMatch({ title, snippet: draft.snippet, tags, track, region, workMode, jobType, eligibility: eligibility.level, eligibilityNote: eligibility.note, flags, ...(payAnnualUsd ? { payAnnualUsd } : {}), ...(payPeriod ? { payPeriod } : {}), ...(salaryMin ? { salaryMin } : {}), ...(salaryMax ? { salaryMax } : {}), ...(salaryCurrency ? { salaryCurrency } : {}) });
+  return { ...draft, id: `${draft.sourceId}:${canonicalJobUrl(draft.url)}`, sourceIds: [draft.sourceId], title, company, location, country: draft.country ? inferCountry(draft.country) ?? draft.country : inferCountry(location), tags, track, jobType, workMode, region, eligibility: eligibility.level, eligibilityNote: eligibility.note, ...(salaryMin ? { salaryMin } : {}), ...(salaryMax ? { salaryMax } : {}), ...(salaryCurrency ? { salaryCurrency } : {}), ...(payPeriod ? { payPeriod } : {}), ...(payAnnualUsd ? { payAnnualUsd } : {}), ...(flags.length ? { flags } : {}), matchScore: scored.score, fitRaw: scored.raw, matchReasons: scored.reasons, dedupeKey: jobDedupeKey(company, title, draft.url), matchingVersion: MATCHING_VERSION };
 }
 
 function tokenSimilarity(left: string, right: string): number {
@@ -167,11 +213,17 @@ function matchesCountry(job: Job, requestedCountry: string): boolean {
   return hasPhrase(job.location, requestedCountry) || hasPhrase(job.country ?? '', requestedCountry);
 }
 
-export function filterAndSortJobs(jobs: Job[], settings: OpportunitySettings, region: OpportunityRegion, now = Date.now()): Job[] {
+/** Radar: everything you can do remotely or as a freelancer, across all regions. */
+export function isRadarJob(job: Job): boolean {
+  return job.workMode === 'remote' || job.region === 'remote' || job.jobType === 'freelance' || job.jobType === 'contract' || job.jobType === 'part_time';
+}
+
+export function filterAndSortJobs<T extends Job>(jobs: T[], settings: OpportunitySettings, region: OpportunityView, now = Date.now()): T[] {
   const dayWindow = settings.postedWithin === '24h' ? 1 : settings.postedWithin === '7d' ? 7 : 30;
   const cutoff = settings.postedWithin === 'all' ? undefined : now - dayWindow * 24 * 60 * 60 * 1000;
   const searchFields = (job: Job) => `${job.title} ${job.company} ${job.location} ${job.country ?? ''} ${job.snippet ?? ''} ${job.tags.join(' ')}`;
-  const filtered = jobs.filter((job) => job.region === region && (settings.selectedTracks.length === 0 || job.track.some((track) => settings.selectedTracks.includes(track))) &&
+  const hideRestricted = settings.hideRestricted !== false;
+  const filtered = jobs.filter((job) => (region === 'radar' ? isRadarJob(job) : job.region === region) && !(hideRestricted && job.eligibility === 'restricted') && (settings.selectedTracks.length === 0 || job.track.some((track) => settings.selectedTracks.includes(track))) &&
     (settings.jobType === 'all' || job.jobType === settings.jobType) && job.matchScore >= settings.minScore &&
     (!settings.minSalary || (job.salaryMin ?? job.salaryMax ?? 0) >= settings.minSalary) && (settings.country === 'all' || matchesCountry(job, settings.country)) &&
     (settings.workMode === 'all' || job.workMode === settings.workMode) && (cutoff === undefined || (job.postedAt ?? job.fetchedAt) >= cutoff) &&
@@ -179,5 +231,8 @@ export function filterAndSortJobs(jobs: Job[], settings: OpportunitySettings, re
     !settings.ignoredKeywords.some((keyword) => hasPhrase(searchFields(job), keyword)) &&
     !settings.excludeKeywords.some((keyword) => hasPhrase(searchFields(job), keyword)) &&
     (settings.includeKeywords.length === 0 || settings.includeKeywords.some((keyword) => hasPhrase(searchFields(job), keyword))));
-  return filtered.sort((a, b) => settings.sort === 'newest' ? (b.postedAt ?? 0) - (a.postedAt ?? 0) : settings.sort === 'salary' ? (b.salaryMax ?? b.salaryMin ?? 0) - (a.salaryMax ?? a.salaryMin ?? 0) : b.matchScore - a.matchScore || (b.postedAt ?? 0) - (a.postedAt ?? 0));
+  const rank = (job: T) => (job as unknown as Partial<RankedJob>).rankScore ?? job.matchScore;
+  // Salary sort compares rough annual USD so "$40/hr" and "€70k" are comparable; unknown pay sorts last.
+  const pay = (job: T) => job.payAnnualUsd ?? ((job.salaryCurrency ?? 'USD') === 'USD' && job.payPeriod !== 'project' ? (job.salaryMax ?? job.salaryMin ?? 0) : 0);
+  return filtered.sort((a, b) => settings.sort === 'newest' ? (b.postedAt ?? b.fetchedAt) - (a.postedAt ?? a.fetchedAt) : settings.sort === 'salary' ? pay(b) - pay(a) || rank(b) - rank(a) : rank(b) - rank(a) || (b.postedAt ?? 0) - (a.postedAt ?? 0));
 }

@@ -24,24 +24,27 @@ export function diversifyArticles(articles: Article[], options: { windowSize?: n
       sourceCounts.set(article.sourceIds[0] ?? 'unknown', (sourceCounts.get(article.sourceIds[0] ?? 'unknown') ?? 0) + 1);
       if (article.clusterId) clusterCounts.set(article.clusterId, (clusterCounts.get(article.clusterId) ?? 0) + 1);
     });
-    const hasOpenSourceSlot = remaining.some((article) => (sourceCounts.get(article.sourceIds[0] ?? 'unknown') ?? 0) < maxPerSource);
-    const candidatePool = hasOpenSourceSlot ? remaining.filter((article) => (sourceCounts.get(article.sourceIds[0] ?? 'unknown') ?? 0) < maxPerSource) : remaining;
-    const firstCandidate = candidatePool[0] ?? remaining[0];
-    if (!firstCandidate) break;
-    let bestIndex = remaining.indexOf(firstCandidate);
+    // Same selection rule as before, without indexOf/filter inside the loop (was O(n³)).
+    const sourceOf = (article: Article) => article.sourceIds[0] ?? 'unknown';
+    let hasOpenSourceSlot = false;
+    for (const article of remaining) if ((sourceCounts.get(sourceOf(article)) ?? 0) < maxPerSource) { hasOpenSourceSlot = true; break; }
+    let bestIndex = -1;
     let bestScore = Number.NEGATIVE_INFINITY;
-    candidatePool.forEach((article) => {
-      const index = remaining.indexOf(article);
-      const source = article.sourceIds[0] ?? 'unknown';
-      const sourceCount = sourceCounts.get(source) ?? 0;
+    for (let index = 0; index < remaining.length; index += 1) {
+      const article = remaining[index]!;
+      const sourceCount = sourceCounts.get(sourceOf(article)) ?? 0;
+      if (hasOpenSourceSlot && sourceCount >= maxPerSource) continue;
+      if (bestIndex === -1) bestIndex = index;
       const clusterCount = article.clusterId ? clusterCounts.get(article.clusterId) ?? 0 : 0;
       const penalty = (sourceCount >= maxPerSource ? SOURCE_REPEAT_PENALTY : sourceCount * 2) + clusterCount * CLUSTER_REPEAT_PENALTY;
       const candidateScore = article.score - penalty;
-      if (candidateScore > bestScore || (candidateScore === bestScore && (article.publishedAt ?? article.fetchedAt) > (remaining[bestIndex]?.publishedAt ?? remaining[bestIndex]?.fetchedAt ?? 0))) {
+      const best = remaining[bestIndex];
+      if (candidateScore > bestScore || (candidateScore === bestScore && (article.publishedAt ?? article.fetchedAt) > (best?.publishedAt ?? best?.fetchedAt ?? 0))) {
         bestIndex = index;
         bestScore = candidateScore;
       }
-    });
+    }
+    if (bestIndex === -1) break;
     const [next] = remaining.splice(bestIndex, 1);
     if (next) ordered.push(next);
   }

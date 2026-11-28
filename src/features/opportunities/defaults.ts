@@ -3,9 +3,21 @@ import type { CommunityLink, JobSource, OpportunitySettings, OpportunityTrack, Q
 export const DEFAULT_JOB_SOURCES: JobSource[] = [
   { id: 'wwr-programming', adapter: 'wwr', displayName: 'We Work Remotely · Programming', endpoint: 'https://weworkremotely.com/categories/remote-programming-jobs.rss', enabled: false },
   { id: 'wwr-marketing', adapter: 'wwr', displayName: 'We Work Remotely · Marketing', endpoint: 'https://weworkremotely.com/categories/remote-marketing-jobs.rss', enabled: false },
-  { id: 'remotive-software', adapter: 'remotive', displayName: 'Remotive · Software', endpoint: 'https://remotive.com/api/remote-jobs?category=software-dev', enabled: false },
+  { id: 'remotive-software', adapter: 'remotive', displayName: 'Remotive · Software', endpoint: 'https://remotive.com/api/remote-jobs?category=software-development', enabled: false },
+  // Remotive's public API currently ignores ?category and returns the same latest list, so only one Remotive feed is in the pack.
+  { id: 'remotive-latest', adapter: 'remotive', displayName: 'Remotive · Latest remote jobs', endpoint: 'https://remotive.com/api/remote-jobs?limit=100', enabled: false, recommended: true },
   { id: 'remotive-marketing', adapter: 'remotive', displayName: 'Remotive · Marketing', endpoint: 'https://remotive.com/api/remote-jobs?category=marketing', enabled: false },
-  { id: 'remoteok', adapter: 'remoteok', displayName: 'RemoteOK', endpoint: 'https://remoteok.com/api', enabled: false },
+  { id: 'remoteok', adapter: 'remoteok', displayName: 'RemoteOK', endpoint: 'https://remoteok.com/api', enabled: false, recommended: true },
+  // Verified live 2026-11-28. Himalayas/Working Nomads add structured remote data; WWR all-jobs + front-end widen coverage.
+  { id: 'himalayas', adapter: 'himalayas', displayName: 'Himalayas · Remote jobs', endpoint: 'https://himalayas.app/jobs/api?limit=100', enabled: false, recommended: true },
+  { id: 'workingnomads', adapter: 'workingnomads', displayName: 'Working Nomads · Remote jobs', endpoint: 'https://www.workingnomads.com/api/exposed_jobs/', enabled: false, recommended: true },
+  { id: 'wwr-all', adapter: 'wwr', displayName: 'We Work Remotely · All remote jobs', endpoint: 'https://weworkremotely.com/remote-jobs.rss', enabled: false, recommended: true },
+  { id: 'wwr-frontend', adapter: 'wwr', displayName: 'We Work Remotely · Front-end', endpoint: 'https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss', enabled: false, recommended: true },
+  // Freelance marketplaces (verified 2026-11-28): per-skill Freelancer.com feeds + Mostaql (largest Arabic freelance market).
+  { id: 'mostaql', adapter: 'marketplace', displayName: 'Mostaql · مستقل freelance projects', endpoint: 'https://mostaql.com/rss', enabled: false, recommended: true },
+  ...([['Shopify', 'Shopify'], ['Facebook-Marketing', 'Facebook / Meta ads'], ['Google-Adwords', 'Google Ads'], ['React-js', 'React'], ['Artificial-Intelligence', 'AI']] as const).map(([skill, label]) => ({ id: `freelancer-${skill.toLowerCase()}`, adapter: 'marketplace' as const, displayName: `Freelancer.com · ${label} projects`, endpoint: `https://www.freelancer.com/rss/job_${skill}.xml`, enabled: false, recommended: true })),
+  // One request for several hiring boards (Reddit rate-limits per request, so combining beats 5 separate feeds).
+  { id: 'reddit-hiring-boards', adapter: 'reddit', displayName: 'Reddit · Hiring boards (forhire, hiring, RemoteJobs)', endpoint: 'https://www.reddit.com/r/forhire+hiring+RemoteJobs/new/.rss?limit=100', enabled: false, recommended: true },
   ...['forhire', 'shopify', 'shopifyjobs', 'ecommerce', 'dropship', 'PPC', 'FacebookAds', 'vibecoding'].map((subreddit) => ({ id: `reddit-${subreddit.toLowerCase()}`, adapter: 'reddit' as const, displayName: `Reddit · r/${subreddit}`, endpoint: `https://www.reddit.com/r/${subreddit}/new/.rss?limit=100`, enabled: false })),
 ];
 
@@ -60,5 +72,5 @@ export function createDefaultCommunities(): CommunityLink[] {
 }
 
 export function defaultOpportunitySettings(): OpportunitySettings {
-  return { id: 'opportunities', includeKeywords: [], excludeKeywords: [], ignoredCompanies: [], ignoredKeywords: [], selectedTracks: [], jobType: 'all', minScore: 35, country: 'all', workMode: 'all', postedWithin: '7d', sort: 'match', quickSearchLinks: createDefaultQuickSearchLinks(), communities: createDefaultCommunities(), proposalSnippets: [] };
+  return { id: 'opportunities', hideRestricted: true, includeKeywords: [], excludeKeywords: [], ignoredCompanies: [], ignoredKeywords: [], selectedTracks: [], jobType: 'all', minScore: 35, country: 'all', workMode: 'all', postedWithin: '7d', sort: 'match', quickSearchLinks: createDefaultQuickSearchLinks(), communities: createDefaultCommunities(), proposalSnippets: [] };
 }

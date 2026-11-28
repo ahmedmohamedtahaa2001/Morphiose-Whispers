@@ -338,3 +338,77 @@
 .later-actions { display: flex; gap: 6px; margin-top: 3px; }
 .later-actions button { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: none; font-size: 10px; }
 .later-actions button:hover { border-color: var(--line-bright); color: var(--matrix-green); }
+
+/* ── Opportunity intelligence ── */
+.opportunity-eligibility { display: inline-flex; align-items: center; gap: 6px; width: fit-content; margin-top: 10px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; }
+.opportunity-eligibility.is-worldwide, .opportunity-eligibility.is-region_ok { border-color: rgb(0 230 138 / 35%); color: var(--matrix-green-soft); background: rgb(0 230 138 / 6%); }
+.opportunity-eligibility.is-restricted { border-color: rgb(255 123 114 / 40%); color: #ffb3ad; background: rgb(255 123 114 / 6%); }
+.opportunity-eligibility.is-unknown { color: var(--muted); }
+.opportunity-flags { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px; border: 1px solid rgb(255 184 107 / 40%); border-radius: 8px; color: #ffcf96; background: rgb(255 184 107 / 7%); font-size: 12px; }
+.opportunity-why { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin: 10px 0 0; list-style: none; color: var(--muted); font-size: 11px; }
+.opportunity-why li::before { content: '▸ '; color: var(--matrix-green); }
+.opportunity-checkbox { flex-direction: row !important; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.opportunity-checkbox input { accent-color: var(--matrix-green); }
+.opportunity-source-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- Product Hunting ---------- */
+.hunt-setup { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; gap: 12px; margin: 18px 0 12px; }
+.hunt-query-form { display: flex; flex-wrap: wrap; gap: 6px; }
+.hunt-query-form input, .hunt-query-row input, .hunt-settings input { min-width: 0; min-height: 34px; padding: 7px 9px; border: 1px solid #2a3c30; border-radius: 6px; color: #dfe9e1; background: #0a110d; font: 11px var(--font-sans); }
+.hunt-query-form input:first-child { flex: 2 1 200px; } .hunt-query-form input:nth-child(2) { flex: 1 1 130px; }
+.hunt-seeds { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 10px; color: #7f9585; font-size: 9px; }
+.hunt-seeds button { padding: 4px 8px; border: 1px solid #2a4332; border-radius: 999px; color: #a9c2b0; background: #111c15; font-size: 9px; cursor: pointer; }
+.hunt-seeds button:hover { border-color: #3b8b56; color: #dfffea; }
+.hunt-query-list { display: grid; gap: 4px; margin-top: 10px; }
+.hunt-query-row { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid transparent; border-radius: 7px; border-bottom-color: #1e2a22; }
+.hunt-query-row.is-active { border-color: #316b44; background: #12261a; }
+.hunt-query-name { display: grid; min-width: 0; flex: 1; gap: 2px; padding: 2px; border: 0; color: #d6e1d9; background: transparent; text-align: left; cursor: pointer; }
+.hunt-query-name strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; } .hunt-query-name small { color: #7d9183; font: 8px var(--font-mono); }
+.hunt-query-row input { width: 120px; min-height: 28px; font-size: 10px; }
+.hunt-lang { margin-left: 6px; color: #6fae84; font: normal 8px var(--font-mono); }
+.hunt-progress { display: grid; gap: 8px; } .hunt-progress-bar { height: 4px; overflow: hidden; border-radius: 99px; background: #183022; }
+.hunt-progress-bar span { display: block; height: 100%; background: linear-gradient(90deg, #00c46a, #6dffb0); transition: width .3s ease; }
+.hunt-tier-tabs { margin: 0; } .hunt-tier-tabs small { margin-left: 4px; color: #77907f; font: 9px var(--font-mono); }
+.hunt-settings { padding-top: 10px; border-top: 1px solid #1f2d24; } .hunt-settings input { width: 110px; }
+.hunt-settings-note { flex: 1 1 100%; margin: 2px 0 0; color: #7f9386; font-size: 9px; line-height: 1.5; }
+.hunt-list { display: grid; gap: 10px; }
+.hunt-card { display: grid; grid-template-columns: 92px minmax(0, 1fr) 128px; gap: 15px; padding: 14px; border-color: #26382c; border-radius: 11px; background: linear-gradient(135deg, #101812, #0d1410); }
+.hunt-card.tier-winning { border-color: #2f7a4a; box-shadow: 0 0 0 1px #1d4d2e inset, 0 10px 30px -18px #00e67655; }
+.hunt-card.is-dismissed { opacity: .55; }
+.hunt-card-media { display: grid; width: 92px; height: 92px; overflow: hidden; place-items: center; border: 1px solid #22332a; border-radius: 9px; color: #3f5f4a; background: #0a110d; }
+.hunt-card-media img { width: 100%; height: 100%; object-fit: cover; }
+.hunt-card-main { min-width: 0; } .hunt-card-main h3 { display: -webkit-box; overflow: hidden; margin: 7px 0 9px; color: #e7f0e9; font-size: 14px; line-height: 1.4; letter-spacing: -.015em; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.hunt-card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hunt-tier { padding: 3px 8px; border: 1px solid #34463a; border-radius: 999px; color: #a7b8ac; font: 9px var(--font-mono); letter-spacing: .04em; }
+.hunt-tier.tier-winning { border-color: #2b8a4f; color: #8dffb5; background: #0f2f1c; } .hunt-tier.tier-promising { border-color: #5f7d2d; color: #d6f08b; background: #1f2a10; }
+.hunt-tier.tier-watch { border-color: #6b5a2a; color: #f0d38b; background: #261f10; } .hunt-tier.tier-skip { color: #8a948d; }
+.hunt-stores { color: #87998d; font: 9px var(--font-mono); } .hunt-state { color: #7fd8a0; font: 9px var(--font-mono); }
+.hunt-economics { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; }
+.hunt-economics div { display: grid; gap: 1px; } .hunt-economics dt { color: #74897b; font: 8px var(--font-mono); text-transform: uppercase; letter-spacing: .06em; }
+.hunt-economics dd { margin: 0; color: #dbe7de; font: 12px var(--font-mono); } .hunt-economics dd.is-good { color: #7dffad; } .hunt-economics dd.is-bad { color: #f2a59d; }
+.hunt-reasons { display: grid; gap: 3px; margin: 10px 0 0; padding-left: 15px; color: #a9bcae; font-size: 10px; line-height: 1.45; } .hunt-reasons li::marker { color: #3fbf6f; }
+.hunt-risks { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.hunt-risks span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid #5a3a33; border-radius: 999px; color: #f0b9ad; background: #24130f; font-size: 8px; }
+.hunt-detail { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #22332a; }
+.hunt-factors { display: grid; gap: 6px; }
+.hunt-factor { display: grid; grid-template-columns: 150px 140px minmax(0, 1fr); align-items: center; gap: 10px; min-width: 0; font-size: 10px; }
+.hunt-factor-label { display: grid; color: #cfdcd2; } .hunt-factor-label small { color: #718578; font: 8px var(--font-mono); }
+.hunt-bar { height: 6px; overflow: hidden; border-radius: 99px; background: #18261d; }
+.hunt-bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #1f9d55, #6dffb0); }
+.hunt-bar span.is-estimated { background: repeating-linear-gradient(135deg, #4b6b55 0 4px, #33493a 4px 8px); }
+.hunt-factor-detail { overflow: hidden; color: #91a497; text-overflow: ellipsis; white-space: nowrap; }
+.hunt-warnings { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; color: #e9c88f; font-size: 10px; } .hunt-warnings li { display: flex; align-items: center; gap: 6px; }
+.hunt-listings { width: 100%; border-collapse: collapse; font-size: 10px; }
+.hunt-listings th { padding: 5px 6px; border-bottom: 1px solid #26382c; color: #74897b; font: 8px var(--font-mono); text-align: left; text-transform: uppercase; }
+.hunt-listings td { max-width: 320px; padding: 6px; overflow: hidden; border-bottom: 1px solid #1a261f; color: #b9c8bd; text-overflow: ellipsis; white-space: nowrap; }
+.hunt-listings a { color: #a8eebf; text-decoration: none; } .hunt-listings a:hover { text-decoration: underline; }
+.hunt-card-side { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.hunt-card-side .button { justify-content: center; min-height: 29px; padding: 0 8px; font-size: 10px; }
+.hunt-score { display: flex; align-items: baseline; justify-content: center; gap: 2px; padding: 8px 0 2px; }
+.hunt-score strong { color: #e9fff0; font: 600 30px var(--font-mono); letter-spacing: -.04em; } .hunt-score small { color: #6f8677; font: 10px var(--font-mono); }
+.tier-winning .hunt-score strong { color: #7dffad; text-shadow: 0 0 18px #00e67666; }
+.hunt-confidence { color: #7c9183; font: 8px var(--font-mono); text-align: center; }
+.hunt-card-side .opportunity-toggle { justify-content: center; }
+@media (max-width: 1100px) { .hunt-setup { grid-template-columns: 1fr; } .hunt-factor { grid-template-columns: 120px 100px minmax(0, 1fr); } }
+@media (max-width: 760px) { .hunt-card { grid-template-columns: 64px minmax(0, 1fr); } .hunt-card-media { width: 64px; height: 64px; } .hunt-card-side { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; } .hunt-factor { grid-template-columns: minmax(0, 1fr); gap: 4px; } .hunt-factor-detail { white-space: normal; } .hunt-detail { min-width: 0; } .hunt-listings { display: block; overflow-x: auto; } .hunt-query-row input { width: 84px; } }
+@media (prefers-reduced-motion: reduce) { .hunt-progress-bar span { transition: none; } }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildOpportunitySearchQuery, classifyJobTrack, dedupeJobs, filterAndSortJobs, inferJobType, inferOpportunityRegion, inferWorkMode, normalizeJob, scoreJobMatch } from '../src/core/jobs';
+import { buildOpportunitySearchQuery, classifyJobTrack, dedupeJobs, filterAndSortJobs, inferJobType, MATCHING_VERSION, inferOpportunityRegion, inferWorkMode, normalizeJob, scoreJobMatch } from '../src/core/jobs';
 import type { Job, OpportunitySettings } from '../src/infra/storage/types';
 
 const baseSettings: OpportunitySettings = { id: 'opportunities', includeKeywords: [], excludeKeywords: [], ignoredCompanies: [], ignoredKeywords: [], selectedTracks: [], jobType: 'all', minScore: 0, country: 'all', workMode: 'all', postedWithin: 'all', sort: 'match', quickSearchLinks: [], communities: [], proposalSnippets: [] };
@@ -67,7 +67,7 @@ describe('opportunity matching core', () => {
   });
   it('normalizes track, work mode, region and score', () => {
     const normalized = normalizeJob({ title: 'Shopify Developer', company: 'A', location: 'Cairo, Egypt · hybrid', sourceId: 's', sourceName: 'S', url: 'https://example.com/job', fetchedAt: 5 });
-    expect(normalized).toMatchObject({ region: 'egypt', workMode: 'hybrid', track: ['shopify'], matchingVersion: 3 });
+    expect(normalized).toMatchObject({ region: 'egypt', workMode: 'hybrid', track: ['shopify'], matchingVersion: MATCHING_VERSION, eligibility: 'region_ok' });
     expect(normalized.matchScore).toBeGreaterThan(0);
   });
   it('filters by region, track, age and score and sorts by match', () => {

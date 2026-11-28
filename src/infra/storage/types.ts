@@ -1,6 +1,7 @@
 import type { TopicMode, TopicRule } from '../../core/topics';
 
-export type SourceType = 'rss' | 'atom' | 'manual';
+/** 'page' = a blog/news index without a feed; its posts are read from the page itself. */
+export type SourceType = 'rss' | 'atom' | 'manual' | 'page';
 export type Source = {
   id: string;
   /** Curated source-pack section; user-created sources may leave this unset. */
@@ -18,6 +19,8 @@ export type Source = {
   lastError?: string;
   etag?: string;
   lastModified?: string;
+  /** Curated library entry whose site exposes no RSS/Atom feed (see feed-audit.ts). */
+  noFeed?: boolean;
 };
 
 export type Article = {
@@ -77,7 +80,8 @@ export type OpportunityTrack = 'shopify' | 'media_buying' | 'vibe_coding' | 'oth
 export type OpportunityJobType = 'freelance' | 'contract' | 'full_time' | 'part_time' | 'unknown';
 export type OpportunityWorkMode = 'remote' | 'hybrid' | 'onsite' | 'unknown';
 export type JobSource = {
-  id: string; adapter: 'wwr' | 'remotive' | 'remoteok' | 'reddit' | 'rss'; displayName: string; endpoint: string;
+  id: string; adapter: 'wwr' | 'remotive' | 'remoteok' | 'reddit' | 'rss' | 'himalayas' | 'workingnomads' | 'marketplace';
+  /** Part of the one-click "Remote & freelance" starter pack. */ recommended?: boolean; displayName: string; endpoint: string;
   enabled: boolean; etag?: string; lastModified?: string; lastFetchedAt?: number; lastSuccessAt?: number; lastError?: string; jobsCount?: number;
 };
 export type Job = {
@@ -85,6 +89,15 @@ export type Job = {
   jobType: OpportunityJobType; track: OpportunityTrack[]; salaryMin?: number; salaryMax?: number; salaryCurrency?: string;
   tags: string[]; sourceId: string; sourceIds: string[]; sourceName: string; url: string; postedAt?: number; fetchedAt: number; snippet?: string;
   matchScore: number; matchReasons: string[]; dedupeKey: string; matchingVersion?: number;
+  /** Can a candidate in the home country take it? See core/opportunity-intel. */
+  eligibility?: 'worldwide' | 'region_ok' | 'restricted' | 'unknown'; eligibilityNote?: string;
+  /** Structured restrictions from sources that publish them (e.g. Himalayas). */
+  locationRestrictions?: string[]; timezoneRestrictions?: number[];
+  payPeriod?: 'hour' | 'day' | 'month' | 'year' | 'project'; payAnnualUsd?: number;
+  /** Quality / scam warnings. */
+  flags?: string[];
+  /** Uncapped fit used for ordering (matchScore is the 0–100 display value). */
+  fitRaw?: number;
 };
 export type JobState = { jobId: string; status: 'new' | 'saved' | 'applied' | 'interview' | 'offer' | 'rejected' | 'ignored'; notes?: string; followUpAt?: number; notionSyncState?: 'pending' | 'synced' | 'failed'; updatedAt: number };
 export type QuickSearchLink = { id: string; label: string; template: string; track?: OpportunityTrack; region?: OpportunityRegion; openedAt?: number };
@@ -94,6 +107,40 @@ export type OpportunitySettings = {
   id: 'opportunities'; includeKeywords: string[]; excludeKeywords: string[]; ignoredCompanies: string[]; ignoredKeywords: string[];
   selectedTracks: OpportunityTrack[]; jobType: OpportunityJobType | 'all'; minScore: number; minSalary?: number;
   country: string; workMode: OpportunityWorkMode | 'all'; postedWithin: '24h' | '7d' | '30d' | 'all';
-  sort: 'match' | 'newest' | 'salary'; quickSearchLinks: QuickSearchLink[]; communities: CommunityLink[]; proposalSnippets: ProposalSnippet[];
+  sort: 'match' | 'newest' | 'salary'; /** Hide remote roles you can't take from the home country (default on). */ hideRestricted?: boolean; quickSearchLinks: QuickSearchLink[]; communities: CommunityLink[]; proposalSnippets: ProposalSnippet[];
   lastVisitedAt?: number;
+};
+
+/* ---------- Product Hunting ---------- */
+export type HuntPoint = { at: number; sales?: number; priceMinUsd?: number; position: number };
+/** One supplier listing seen on a Chinese store, merged across scans. */
+export type HuntListing = {
+  id: string; sourceId: string; url: string; title: string; imageUrl?: string;
+  priceMinUsd?: number; priceMaxUsd?: number; currency?: 'USD' | 'CNY';
+  moq?: number; sales?: number; rating?: number; reviews?: number;
+  supplierName?: string; supplierYears?: number; verified: boolean; sample: boolean; dropship: boolean;
+  /** The store shows the price only to logged-in members. */
+  priceHidden?: boolean;
+  /** Position on the results page and the page's size: rank is a popularity proxy. */
+  position: number; pageSize: number; query: string;
+  type?: string; attrs: string[]; tokens: string[]; language: 'en' | 'zh';
+  firstSeenAt: number; lastSeenAt: number; seenCount: number;
+  /** Seen in the very first scan of this query on this store: not evidence of a new trend. */
+  baseline: boolean;
+  history: HuntPoint[];
+};
+export type HuntStatus = 'watching' | 'testing' | 'dismissed';
+export type HuntState = { candidateId: string; status: HuntStatus; note?: string; updatedAt: number };
+export type HuntSourceState = { id: string; enabled: boolean; lastScanAt?: number; lastCount?: number; lastStatus?: 'ok' | 'empty' | 'blocked' | 'error' | 'skipped'; lastError?: string; /** Results dropped as unrelated to the keyword on the last scan. */ lastOffTopic?: number };
+export type HuntQuery = { id: string; en: string; zh?: string; lastScannedAt?: number };
+export type HuntSettings = {
+  id: 'hunt';
+  /** CNY per 1 USD. */
+  cnyPerUsd: number;
+  /** Retail price band you want to sell in (USD). */
+  retailMin: number; retailMax: number;
+  maxUnitCostUsd: number; maxMoq: number;
+  /** Pages per store per query. */
+  pages: number;
+  queries: HuntQuery[];
 };

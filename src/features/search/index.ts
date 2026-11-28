@@ -38,7 +38,7 @@ async function loadIndex(): Promise<MiniSearch<SearchDocument>> {
   const record = await db.searchIndex.get('articles');
   if (record?.version === INDEX_VERSION && cachedIndex && cachedUpdatedAt === record.updatedAt) return cachedIndex;
   if (record?.version === INDEX_VERSION) {
-    try { return MiniSearch.loadJSON<SearchDocument>(record.serialized, { fields: ['title', 'excerpt', 'body', 'topics', 'tags', 'reasons', 'sourceIds', 'topicIds'], storeFields: ['id', 'sourceIds', 'topicIds', 'tagKeys'], idField: 'id' }); } catch { /* rebuild below */ }
+    try { const loaded = MiniSearch.loadJSON<SearchDocument>(record.serialized, { fields: ['title', 'excerpt', 'body', 'topics', 'tags', 'reasons', 'sourceIds', 'topicIds'], storeFields: ['id', 'sourceIds', 'topicIds', 'tagKeys'], idField: 'id' }); cachedIndex = loaded; cachedUpdatedAt = record.updatedAt; return loaded; } catch { /* rebuild below */ }
   }
   await rebuildSearchIndex();
   const rebuilt = await db.searchIndex.get('articles');
@@ -50,6 +50,17 @@ export async function indexArticle(article: Article): Promise<void> {
   const index = await loadIndex();
   if (index.has(article.id)) index.replace(await documentFor(article));
   else index.add(await documentFor(article));
+  await persist(index);
+}
+
+/** Batch variant: one index load and one serialization for many articles (ingestion path). */
+export async function indexArticles(articles: Article[]): Promise<void> {
+  if (!articles.length) return;
+  const index = await loadIndex();
+  for (const article of articles) {
+    const document = await documentFor(article);
+    if (index.has(article.id)) index.replace(document); else index.add(document);
+  }
   await persist(index);
 }
 

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Activity, ArrowUpRight, Bookmark, BriefcaseBusiness, Check, Command, Inbox, Plus, Radio, RefreshCw, Rss, Settings2, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { Activity, ArrowUpRight, Bookmark, BriefcaseBusiness, Check, Crosshair, Command, Inbox, Plus, Radio, RefreshCw, Rss, Settings2, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { db } from '../infra/storage/db';
 import type { Article, Source, StoredTopic } from '../infra/storage/types';
 import { Button, StatusDot } from './ui';
+
+/** Top-level dashboard workspaces. */
+export type Workspace = 'feed' | 'opportunities' | 'products';
 
 export function openControlRoom() {
   if (typeof globalThis.chrome?.runtime?.openOptionsPage === 'function') void chrome.runtime.openOptionsPage();
@@ -10,15 +13,15 @@ export function openControlRoom() {
 }
 
 export function MatrixHeader() {
-  const [workspace, setWorkspace] = useState<'feed' | 'opportunities'>('feed');
-  useEffect(() => { const sync = (event: Event) => setWorkspace((event as CustomEvent<'feed' | 'opportunities'>).detail); window.addEventListener('signal-workspace', sync); return () => window.removeEventListener('signal-workspace', sync); }, []);
+  const [workspace, setWorkspace] = useState<Workspace>('feed');
+  useEffect(() => { const sync = (event: Event) => setWorkspace((event as CustomEvent<Workspace>).detail); window.addEventListener('signal-workspace', sync); return () => window.removeEventListener('signal-workspace', sync); }, []);
   return <header className="topbar" data-depth="4">
     <a className="brand-lockup" href="./newtab.html" aria-label="MORPHIOSE home">
       <span className="brand-mark" aria-hidden="true"><Activity size={23} strokeWidth={2} /></span>
       <span className="brand-wordmark">MORPHIOSE<small>YOUR PRIVATE INTELLIGENCE NETWORK</small></span>
     </a>
     <span className="header-shortcut"><Command size={13} /> Curated by you. Controlled by you.</span>
-    <nav className="workspace-switcher" aria-label="Workspace"><button aria-pressed={workspace === 'feed'} onClick={() => window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'feed' }))}>Feed</button><button aria-pressed={workspace === 'opportunities'} onClick={() => window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'opportunities' }))}><BriefcaseBusiness size={14} />Opportunities</button></nav>
+    <nav className="workspace-switcher" aria-label="Workspace"><button aria-pressed={workspace === 'feed'} onClick={() => window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'feed' }))}>Feed</button><button aria-pressed={workspace === 'opportunities'} onClick={() => window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'opportunities' }))}><BriefcaseBusiness size={14} />Opportunities</button><button aria-pressed={workspace === 'products'} onClick={() => window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'products' }))}><Crosshair size={14} />Product Hunting</button></nav>
     <div className="topbar-actions"><StatusDot label="Local-first" /><button className="icon-button" aria-label="Settings" onClick={openControlRoom}><Settings2 size={18} /></button></div>
   </header>;
 }
@@ -28,7 +31,7 @@ export function MatrixSidebar() {
   const [counts, setCounts] = useState({ all: 0, unread: 0, saved: 0 });
   const [topics, setTopics] = useState<StoredTopic[]>([]);
   const [active, setActive] = useState<FeedFilter>('all');
-  const [workspace, setWorkspace] = useState<'feed' | 'opportunities'>('feed');
+  const [workspace, setWorkspace] = useState<Workspace>('feed');
   const [topic, setTopic] = useState('all');
   useEffect(() => {
     let mounted = true;
@@ -39,7 +42,7 @@ export function MatrixSidebar() {
       if (mounted) { setCounts({ all: visible.length, unread: visible.filter((article) => stateMap.get(article.id)?.state !== 'read').length, saved: visible.filter((article) => stateMap.get(article.id)?.saved).length }); setTopics(configured.filter((item) => item.enabled)); }
     };
     const syncFilter = (event: Event) => setActive((event as CustomEvent<FeedFilter>).detail);
-    const syncWorkspace = (event: Event) => setWorkspace((event as CustomEvent<'feed' | 'opportunities'>).detail);
+    const syncWorkspace = (event: Event) => setWorkspace((event as CustomEvent<Workspace>).detail);
     const syncTopic = (event: Event) => setTopic((event as CustomEvent<string>).detail);
     void load();
     window.addEventListener('signal-refresh-complete', load);
@@ -55,6 +58,7 @@ export function MatrixSidebar() {
     <nav aria-label="Reading views">
       <button className={`nav-item ${workspace === 'feed' && active === 'all' ? 'nav-active' : ''}`} aria-pressed={workspace === 'feed' && active === 'all'} onClick={() => { setWorkspace('feed'); window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'feed' })); select('all'); }}><Inbox size={17} />Your feed<span className="nav-count">{counts.all}</span></button>
       <button className={`nav-item ${workspace === 'opportunities' ? 'nav-active' : ''}`} aria-pressed={workspace === 'opportunities'} onClick={() => { setWorkspace('opportunities'); window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'opportunities' })); }}><BriefcaseBusiness size={17} />Opportunities</button>
+      <button className={`nav-item ${workspace === 'products' ? 'nav-active' : ''}`} aria-pressed={workspace === 'products'} onClick={() => { setWorkspace('products'); window.dispatchEvent(new CustomEvent('signal-workspace', { detail: 'products' })); }}><Crosshair size={17} />Product Hunting</button>
       <button className={`nav-item ${active === 'unread' ? 'nav-active' : ''}`} aria-pressed={active === 'unread'} onClick={() => select('unread')}><Radio size={17} />Unread<span className="nav-count">{counts.unread}</span></button>
       <button className={`nav-item ${active === 'saved' ? 'nav-active' : ''}`} aria-pressed={active === 'saved'} onClick={() => select('saved')}><Bookmark size={17} />Saved<span className="nav-count">{counts.saved}</span></button>
     </nav>

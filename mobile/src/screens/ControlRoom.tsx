@@ -1,0 +1,242 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Archive, ArrowLeft, BellRing, BrainCircuit, ChevronRight, Database, Globe2, Layers, Newspaper, Rss, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Upload, Download } from 'lucide-react';
+import { db } from '../../../src/infra/storage/db';
+import type { Source, StoredTopic } from '../../../src/infra/storage/types';
+import { addSource, addTopic, removeSource, updateSource } from '../../../src/infra/storage/repositories';
+import { DEFAULT_SOURCES, ensureDefaultSources } from '../../../src/features/sources/defaults';
+import { DIGEST_TOPICS } from '../../../src/features/sources/digest-sources';
+import { sourceHealth } from '../../../src/features/sources/diagnostics';
+import { previewSource, type SourcePreview } from '../../../src/features/ingestion/service';
+import { exportSignalData, importSignalData } from '../../../src/infra/storage/backup';
+import { exportSavedArticlesMarkdown } from '../../../src/infra/storage/markdown';
+import { clearNotionConfig, credentialWarning, getNotionConfig, saveNotionConfig } from '../../../src/integrations/notion/credentials';
+import { clearAiCredential, getAiCredential, saveAiCredential } from '../../../src/features/ai/credentials';
+import { testGeminiConnection, GEMINI_MODEL } from '../../../src/features/ai/gemini';
+import { Button, Chip, Field, IconButton, Segmented, Select, Status, Switch } from '../ui/kit';
+import { emit, errorText, haptic, hostOf, pushBackHandler, relativeTime, toast } from '../ui/hooks';
+import { nudgesEnabled, runNewsRefresh, setNudgesEnabled } from '../platform/background';
+import { exportTextFile, today } from '../platform/files';
+import { openExternal } from '../platform/links';
+
+export type ControlSection = 'sources' | 'following' | 'library' | 'medium' | 'topics' | 'feed' | 'nudges' | 'ai' | 'data';
+
+export function ControlRoom({ section, onClose }: { section?: ControlSection; onClose: () => void }) {
+  const [closing, setClosing] = useState(false);
+  const close = () => { setClosing(true); setTimeout(onClose, 260); };
+  useEffect(() => pushBackHandler(close), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [sources, setSources] = useState<Source[]>([]);
+  const reload = async () => { await ensureDefaultSources(); setSources(await db.sources.toArray()); };
+  useEffect(() => { void reload(); const onChange = () => void reload(); window.addEventListener('signal-sources-changed', onChange); window.addEventListener('signal-refresh-complete', onChange); return () => { window.removeEventListener('signal-sources-changed', onChange); window.removeEventListener('signal-refresh-complete', onChange); }; }, []);
+  const changed = () => { emit('signal-sources-changed'); void reload(); };
+  const enabled = sources.filter((source) => source.enabled);
+
+  return <div className={`overlay-screen ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Control room">
+    <header className="topbar is-solid"><IconButton label="Back" onClick={close}><ArrowLeft size={19} /></IconButton><div className="topbar-title"><small>Control room</small><strong>Settings</strong></div></header>
+    <div className="privacy-hero"><ShieldCheck size={30} style={{ color: 'var(--signal)', flex: 'none' }} /><div><strong style={{ fontFamily: 'var(--display)', fontSize: 16 }}>Your mind. Your matrix.</strong><p>No account, no ads, no tracking. Feeds, notes and learning live on this phone; only the sources you enable are contacted.</p></div></div>
+
+    <Group id="sources" open={section} icon={<Rss size={19} />} title="Sources" hint={`${enabled.length} enabled · ${sources.length} total`}><SourcesSection sources={sources} changed={changed} /></Group>
+    <Group id="following" open={section} icon={<Globe2 size={19} />} title="Following" hint={`${new Set(enabled.map((source) => hostOf(source.siteUrl || source.feedUrl))).size} websites`}><FollowingSection sources={enabled} /></Group>
+    <Group id="library" open={section} icon={<Sparkles size={19} />} title="Curated library" hint={`${DEFAULT_SOURCES.length} hand-picked sources`}><LibrarySection sources={sources} changed={changed} /></Group>
+    <Group id="medium" open={section} icon={<Newspaper size={19} />} title="Medium topics" hint="Follow Medium tags as feeds"><MediumSection sources={sources} changed={changed} /></Group>
+    <Group id="topics" open={section} icon={<Tags size={19} />} title="Topics" hint="Your frequencies"><TopicsSection /></Group>
+    <Group id="feed" open={section} icon={<SlidersHorizontal size={19} />} title="Feed behavior" hint="Matching, retention, sync"><FeedSection /></Group>
+    <Group id="nudges" open={section} icon={<BellRing size={19} />} title="Notifications" hint="Read-later & weekly recap"><NudgeSection /></Group>
+    <Group id="ai" open={section} icon={<BrainCircuit size={19} />} title="AI summaries" hint="Optional · Gemini"><AiSection /></Group>
+    <Group id="data" open={section} icon={<Database size={19} />} title="Data & archive" hint="Backup, export, Notion"><DataSection /></Group>
+    <p className="feed-sentinel">MORPHIOSE · Android · local-first</p>
+  </div>;
+}
+
+function Group({ id, open, icon, title, hint, children }: { id: ControlSection; open?: ControlSection; icon: ReactNode; title: string; hint: string; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const [isOpen, setOpen] = useState(open === id);
+  useEffect(() => { if (open === id) setTimeout(() => ref.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 350); }, [open, id]);
+  return <details ref={ref} className="settings-group" open={isOpen} onToggle={(event) => { setOpen((event.target as HTMLDetailsElement).open); haptic.tap(); }}>
+    <summary><span className="group-icon">{icon}</span><span className="grow"><strong>{title}</strong><small>{hint}</small></span><ChevronRight size={18} className="chev" /></summary>
+    {isOpen && <div className="settings-body">{children}</div>}
+  </details>;
+}
+
+/* ── Sources: preview-first add + list ── */
+function SourcesSection({ sources, changed }: { sources: Source[]; changed: () => void }) {
+  const [name, setName] = useState(''); const [url, setUrl] = useState(''); const [site, setSite] = useState('');
+  const [preview, setPreview] = useState<SourcePreview>(); const [status, setStatus] = useState<{ text: string; tone?: 'error' | 'ok' }>(); const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'enabled' | 'all' | 'issues'>('enabled');
+  async function check() { setBusy(true); setStatus(undefined); setPreview(undefined); try { setPreview(await previewSource(url.trim(), site.trim() || url.trim())); if (!name.trim()) setName(hostOf(site || url)); } catch (error) { setStatus({ text: errorText(error, 'Could not preview this source.'), tone: 'error' }); } finally { setBusy(false); } }
+  async function confirm() { if (!preview) return; const source = await addSource({ feedUrl: preview.feedUrl, siteUrl: site.trim() || url.trim(), displayName: name.trim() || hostOf(url), type: 'rss' }); setName(''); setUrl(''); setSite(''); setPreview(undefined); setStatus({ text: `Added ${source.displayName}. Resync to pull its latest signals.`, tone: 'ok' }); haptic.success(); changed(); }
+  async function toggle(source: Source) { await updateSource(source.id, { enabled: !source.enabled }); haptic.tap(); changed(); }
+  async function remove(source: Source) { await removeSource(source.id); toast(`Removed ${source.displayName}.`); changed(); }
+  const shown = sources.filter((source) => view === 'all' || (view === 'enabled' ? source.enabled : sourceHealth(source) === 'error'));
+  return <>
+    <p>Paste a feed URL or any publisher page. MORPHIOSE finds the RSS/Atom feed and shows sample entries before following it.</p>
+    <div className="form-grid">
+      <Field label="Feed or page URL" type="url" inputMode="url" autoCapitalize="off" value={url} onChange={(event) => { setUrl(event.target.value); setPreview(undefined); }} placeholder="https://example.com/blog" />
+      <Field label="Name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Example News" />
+      <Field label="Publisher page" hint="optional" type="url" inputMode="url" autoCapitalize="off" value={site} onChange={(event) => { setSite(event.target.value); setPreview(undefined); }} placeholder="https://example.com" />
+    </div>
+    <div className="btn-row"><Button tone="glass" disabled={busy || !url.trim()} onClick={() => void check()}>{busy ? 'Checking…' : 'Preview feed'}</Button><Button disabled={!preview} onClick={() => void confirm()}>Follow source</Button></div>
+    {preview && <div className="preview-box" role="status"><strong>{preview.discovered ? 'Feed discovered ✓' : 'Feed verified ✓'}</strong><small>{preview.feedUrl}</small>{preview.articles.map((article) => <span key={article.id} dir="auto">• {article.title}</span>)}</div>}
+    <Status text={status?.text} tone={status?.tone} />
+    <Segmented label="Source list filter" value={view} onChange={setView} options={[{ id: 'enabled', label: 'On', count: sources.filter((source) => source.enabled).length }, { id: 'all', label: 'All', count: sources.length }, { id: 'issues', label: 'Issues', count: sources.filter((source) => sourceHealth(source) === 'error').length }]} />
+    <div>{shown.map((source) => { const health = sourceHealth(source); return <div key={source.id} className="source-row">
+      <span className={`health ${health === 'healthy' ? 'ok' : health === 'error' ? 'bad' : ''}`} aria-label={health.replace('_', ' ')} />
+      <div className="grow"><strong style={{ fontSize: 14.5 }}>{source.displayName}</strong><small className="muted" style={{ display: 'block', fontSize: 12, wordBreak: 'break-all' }}>{source.noFeed ? 'Website only · no RSS/Atom feed' : source.lastError ? `⚠ ${source.lastError}` : `${hostOf(source.feedUrl)} · ${source.type === 'page' ? 'read from the blog page · ' : ''}${source.lastSuccessAt ? `updated ${relativeTime(source.lastSuccessAt)} ago` : 'not fetched yet'}`}</small></div>
+      <button type="button" className={`toggle-pill ${source.enabled ? 'is-on' : ''}`} aria-pressed={source.enabled} onClick={() => void toggle(source)}>{source.enabled ? 'On' : 'Off'}</button>
+      {!source.group && <IconButton label={`Remove ${source.displayName}`} onClick={() => void remove(source)}><Trash2 size={16} /></IconButton>}
+    </div>; })}{!shown.length && <p>No sources in this view.</p>}</div>
+  </>;
+}
+
+function FollowingSection({ sources }: { sources: Source[] }) {
+  const groups = useMemo(() => {
+    const byHost = new Map<string, Source[]>();
+    for (const source of sources) { const host = hostOf(source.siteUrl || source.feedUrl); byHost.set(host, [...(byHost.get(host) ?? []), source]); }
+    const grouped = new Map<string, Array<{ host: string; sources: Source[] }>>();
+    for (const [host, list] of byHost) { const group = list.find((source) => source.group)?.group ?? 'Your own sources'; grouped.set(group, [...(grouped.get(group) ?? []), { host, sources: list }]); }
+    return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [sources]);
+  if (!groups.length) return <p>No websites followed yet. Enable sources in the curated library, or add your own.</p>;
+  return <div className="stack" style={{ gap: 18 }}>{groups.map(([group, entries]) => <div key={group}><span className="eyebrow">{group} · {entries.length}</span><ul className="list">{entries.sort((a, b) => a.host.localeCompare(b.host)).map(({ host, sources: list }) => { const freshest = [...list].sort((a, b) => (b.lastSuccessAt ?? 0) - (a.lastSuccessAt ?? 0))[0]; const issues = list.filter((source) => sourceHealth(source) === 'error').length; return <li key={host} className="list-row"><span className={`health ${issues === list.length ? 'bad' : freshest?.lastSuccessAt ? 'ok' : ''}`} /><button type="button" className="grow" style={{ textAlign: 'left' }} onClick={() => void openExternal(list[0]?.siteUrl ?? `https://${host}`)}><strong>{host}</strong><small>{list.length} feed{list.length === 1 ? '' : 's'} · {issues ? `${issues} with issues` : freshest?.lastSuccessAt ? `updated ${relativeTime(freshest.lastSuccessAt)} ago` : 'awaiting first fetch'}</small></button></li>; })}</ul></div>)}</div>;
+}
+
+function LibrarySection({ sources, changed }: { sources: Source[]; changed: () => void }) {
+  const groups = [...new Set(DEFAULT_SOURCES.map((source) => source.group))];
+  const [busy, setBusy] = useState(false);
+  async function enable(group?: string) {
+    const pool = sources.filter((source) => source.group && !source.enabled && (!group || source.group === group));
+    // Website-only entries publish no feed: switching them on would only produce errors.
+    const candidates = pool.filter((source) => !source.noFeed);
+    if (!candidates.length) { toast(pool.length ? 'The rest of this category are websites without a feed — open them from Following.' : group ? 'Every source in this category is already on.' : 'All curated sources are already on.'); return; }
+    await Promise.all(candidates.map((source) => updateSource(source.id, { enabled: true })));
+    changed(); haptic.success();
+    toast(`Enabled ${candidates.length} sources. Pulling their feeds now…`, { tone: 'ok' });
+    setBusy(true);
+    void runNewsRefresh(true).finally(() => setBusy(false));
+  }
+  async function disable(group: string) { const list = sources.filter((source) => source.group === group && source.enabled); await Promise.all(list.map((source) => updateSource(source.id, { enabled: false }))); changed(); toast(`Paused ${list.length} sources.`); }
+  return <>
+    <p>Hand-picked publishers, independent blogs, Medium tags and Substack newsletters, grouped by what they cover. Every site was checked for a live feed; sites without one are listed as “website only” and stay off.</p>
+    <Button icon={<Layers size={16} />} disabled={busy} onClick={() => void enable()}>{busy ? 'Syncing…' : `Enable all ${sources.filter((source) => source.group && !source.noFeed).length} feeds`}</Button>
+    <ul className="list">{groups.map((group) => { const inGroup = sources.filter((source) => source.group === group); const feeds = inGroup.filter((source) => !source.noFeed).length; const on = inGroup.filter((source) => source.enabled).length; const websiteOnly = inGroup.length - feeds; return <li key={group} className="list-row"><div className="grow"><strong>{group}</strong><small>{on} of {feeds} feeds on{websiteOnly ? ` · ${websiteOnly} website-only` : ''}</small><div className="progress" style={{ marginTop: 6 }}><span style={{ transform: `scaleX(${feeds ? Math.min(1, on / feeds) : 0})` }} /></div></div>{feeds > 0 && on >= feeds ? <Button size="sm" tone="ghost" onClick={() => void disable(group)}>Pause</Button> : <Button size="sm" tone="glass" disabled={!feeds} onClick={() => void enable(group)}>Enable</Button>}</li>; })}</ul>
+  </>;
+}
+
+function MediumSection({ sources, changed }: { sources: Source[]; changed: () => void }) {
+  const [topic, setTopic] = useState('');
+  const medium = sources.filter((source) => source.group === 'Medium Topics').sort((a, b) => a.displayName.localeCompare(b.displayName));
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    const label = topic.trim().replace(/^#/, '');
+    if (!label) return;
+    const slug = label.toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const feedUrl = `https://medium.com/feed/tag/${slug}`;
+    if (medium.some((source) => source.feedUrl.replace(/\/$/, '') === feedUrl)) { toast('That Medium topic is already in your list.'); return; }
+    try { const source = await addSource({ feedUrl, siteUrl: `https://medium.com/tag/${slug}`, displayName: `Medium · ${label}`, type: 'rss' }); await updateSource(source.id, { group: 'Medium Topics' }); setTopic(''); changed(); toast(`Added #${label}. It joins the next sync.`, { tone: 'ok' }); }
+    catch (error) { toast(errorText(error, 'Could not add this topic.'), { tone: 'error' }); }
+  }
+  async function remove(source: Source) {
+    const curated = DEFAULT_SOURCES.some((item) => item.group === 'Medium Topics' && item.displayName === source.displayName);
+    if (curated) { await updateSource(source.id, { enabled: false }); toast('Curated topic paused.'); } else { await removeSource(source.id); toast('Custom Medium topic removed.'); }
+    changed();
+  }
+  return <>
+    <p>Each Medium tag is a local RSS source. Paused topics are never fetched.</p>
+    <form className="row" onSubmit={(event) => void add(event)}><input className="input grow" value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="e.g. lifecycle marketing" maxLength={80} aria-label="Medium topic" /><Button type="submit" size="sm" disabled={!topic.trim()} onClick={undefined}>Add</Button></form>
+    <ul className="list">{medium.map((source) => <li key={source.id} className="list-row"><div className="grow"><strong>{source.displayName.replace(/^Medium · /, '#')}</strong><small>{source.lastError ? `Needs attention · ${source.lastError}` : source.lastSuccessAt ? `Fetched ${relativeTime(source.lastSuccessAt)} ago` : 'Not fetched yet'}</small></div><button type="button" className={`toggle-pill ${source.enabled ? 'is-on' : ''}`} onClick={() => void updateSource(source.id, { enabled: !source.enabled }).then(changed)}>{source.enabled ? 'On' : 'Off'}</button><IconButton label={`Remove ${source.displayName}`} onClick={() => void remove(source)}><Trash2 size={16} /></IconButton></li>)}</ul>
+  </>;
+}
+
+function TopicsSection() {
+  const [topics, setTopics] = useState<StoredTopic[]>([]);
+  const [form, setForm] = useState({ label: '', include: '', exclude: '', synonyms: '' });
+  const load = () => void db.topics.toArray().then(setTopics);
+  useEffect(load, []);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    try { await addTopic({ label: form.label, includePhrases: form.include.split(','), excludePhrases: form.exclude.split(','), synonyms: form.synonyms.split(',') }); setForm({ label: '', include: '', exclude: '', synonyms: '' }); load(); emit('signal-library-changed'); toast('Topic added.', { tone: 'ok' }); }
+    catch (error) { toast(errorText(error, 'Could not add topic.'), { tone: 'error' }); }
+  }
+  async function toggle(topic: StoredTopic) { await db.topics.update(topic.id, { enabled: !topic.enabled }); load(); emit('signal-library-changed'); }
+  async function addDigestTopics() {
+    const existing = new Set(topics.map((topic) => topic.label.toLowerCase()));
+    const missing = DIGEST_TOPICS.filter((topic) => !existing.has(topic.label.toLowerCase()));
+    for (const topic of missing) await addTopic({ ...topic, synonyms: [] });
+    load(); emit('signal-library-changed'); haptic.success();
+    toast(missing.length ? `Added ${missing.length} digest topics. They tag your feed; nothing is hidden.` : 'All seven digest topics are already here.', { tone: 'ok' });
+  }
+  async function remove(topic: StoredTopic) { await db.topics.delete(topic.id); load(); emit('signal-library-changed'); }
+  return <>
+    <p>Comma-separated phrases. Exclusions always win. Topics tag and filter your feed; with source-only matching (the default) nothing is hidden.</p>
+    <Button tone="glass" icon={<Sparkles size={15} />} onClick={() => void addDigestTopics()}>Add the 7 digest topics</Button>
+    <form className="form-grid" onSubmit={(event) => void submit(event)}>
+      <Field label="Topic name" required value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder="Shopify" />
+      <Field label="Include phrases" required value={form.include} onChange={(event) => setForm({ ...form, include: event.target.value })} placeholder="shopify, ecommerce" />
+      <Field label="Exclude phrases" value={form.exclude} onChange={(event) => setForm({ ...form, exclude: event.target.value })} placeholder="jobs, hiring" />
+      <Field label="Synonyms" hint="optional" value={form.synonyms} onChange={(event) => setForm({ ...form, synonyms: event.target.value })} placeholder="ads, advertising" />
+      <Button type="submit" onClick={undefined}>Add topic</Button>
+    </form>
+    <ul className="list">{topics.map((topic) => <li key={topic.id} className="list-row"><div className="grow"><strong dir="auto">#{topic.label}</strong><small>{topic.includePhrases.join(' · ')}{topic.excludePhrases.length ? ` · not: ${topic.excludePhrases.join(', ')}` : ''}</small></div><button type="button" className={`toggle-pill ${topic.enabled ? 'is-on' : ''}`} onClick={() => void toggle(topic)}>{topic.enabled ? 'On' : 'Off'}</button><IconButton label={`Delete ${topic.label}`} onClick={() => void remove(topic)}><Trash2 size={16} /></IconButton></li>)}</ul>
+  </>;
+}
+
+function FeedSection() {
+  const [mode, setMode] = useState<'strict' | 'source_only'>('source_only');
+  const [retention, setRetention] = useState(30);
+  const [last, setLast] = useState<number>();
+  useEffect(() => { void db.settings.get('settings').then((settings) => { if (settings) { setMode(settings.topicMode); setRetention(settings.retentionDays); setLast(settings.newsLastSyncAt); } }); }, []);
+  async function save() { const current = await db.settings.get('settings'); await db.settings.put({ id: 'settings', topicMode: mode, refreshMinutes: 1440, retentionDays: Math.max(1, retention), newsLastSyncAt: current?.newsLastSyncAt }); haptic.success(); toast('Feed settings saved.', { tone: 'ok' }); }
+  return <>
+    <p>The feed reads from this phone’s local library. News syncs automatically when you open the app and 24 hours have passed; pull down on the feed to resync any time.</p>
+    <Select label="Topic matching" value={mode} onChange={(event) => setMode(event.target.value as 'strict' | 'source_only')}><option value="source_only">Source-only — show all feed items</option><option value="strict">Strict — only items matching your topics</option></Select>
+    <Field label="Retention days" type="number" inputMode="numeric" min={1} value={retention} onChange={(event) => setRetention(Number(event.target.value))} />
+    <p className="mono" style={{ fontSize: 12 }}>Last news sync: {last ? new Date(last).toLocaleString() : 'never'}</p>
+    <Button onClick={() => void save()}>Save feed settings</Button>
+  </>;
+}
+
+function NudgeSection() {
+  const [enabled, setEnabled] = useState(true);
+  useEffect(() => { void nudgesEnabled().then(setEnabled); }, []);
+  return <>
+    <Switch checked={enabled} onChange={(value) => void setNudgesEnabled(value).then((result) => { setEnabled(result); if (value && !result) toast('Notifications are blocked. Allow them for MORPHIOSE in Android settings.', { tone: 'error' }); })} label="Read-later & recap nudges" hint="At most one reminder a day for saved-but-unread reads, plus your weekly recap on Monday at 09:00. Scheduled on-device." />
+    <p>Share any link to MORPHIOSE from Chrome or any app (Share → MORPHIOSE) to save it with an optional highlight — the phone version of the extension’s right-click capture.</p>
+  </>;
+}
+
+function AiSection() {
+  const [key, setKey] = useState(''); const [hasKey, setHasKey] = useState(false); const [status, setStatus] = useState<{ text: string; tone?: 'ok' | 'error' }>(); const [busy, setBusy] = useState(false);
+  useEffect(() => { void getAiCredential().then((config) => setHasKey(Boolean(config))); }, []);
+  async function save() { try { await saveAiCredential(key); setKey(''); setHasKey(true); setStatus({ text: 'Gemini key saved on this device only.', tone: 'ok' }); } catch (error) { setStatus({ text: errorText(error, 'Could not save the key.'), tone: 'error' }); } }
+  async function test() { setBusy(true); try { await testGeminiConnection(); setStatus({ text: 'Gemini connection OK. AI summaries are ready on every article.', tone: 'ok' }); haptic.success(); } catch (error) { setStatus({ text: errorText(error, 'Gemini connection failed.'), tone: 'error' }); } finally { setBusy(false); } }
+  return <>
+    <p>Summaries run only when you tap “AI summary” on an article; that sends the article text to Google’s Gemini API ({GEMINI_MODEL}). The key stays on this phone and is excluded from normal backups. Chrome’s built-in on-device summarizer isn’t available inside Android apps.</p>
+    <Field label="Gemini API key" type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} placeholder={hasKey ? 'A key is stored — paste to replace' : 'Paste a restricted Gemini key'} />
+    <div className="btn-row"><Button disabled={!key.trim()} onClick={() => void save()}>Save key</Button><Button tone="glass" disabled={!hasKey || busy} onClick={() => void test()}>{busy ? 'Testing…' : 'Test connection'}</Button><Button tone="ghost" disabled={!hasKey} onClick={() => void clearAiCredential().then(() => { setHasKey(false); setStatus({ text: 'AI key removed from this device.' }); })}>Remove</Button></div>
+    <Status text={status?.text} tone={status?.tone} />
+  </>;
+}
+
+function DataSection() {
+  const [token, setToken] = useState(''); const [databaseId, setDatabaseId] = useState(''); const [connected, setConnected] = useState(false);
+  const [includeCredentials, setIncludeCredentials] = useState(false);
+  useEffect(() => { void getNotionConfig().then((config) => { if (config) { setToken(config.token); setDatabaseId(config.databaseId); setConnected(true); } }); }, []);
+  const share = async (name: string, content: string, type: string, message: string) => { try { const result = await exportTextFile(name, content, type); if (result !== 'cancelled') toast(message, { tone: 'ok' }); } catch (error) { toast(errorText(error, 'Export failed.'), { tone: 'error' }); } };
+  async function importBackup(file?: File) { if (!file) return; try { const result = await importSignalData(JSON.parse(await file.text()) as unknown); emit('signal-sources-changed'); emit('signal-library-changed'); toast(`Imported ${result.sources} sources, ${result.topics} topics and ${result.articles} articles.`, { tone: 'ok' }); } catch (error) { toast(errorText(error, 'Backup import failed.'), { tone: 'error' }); } }
+  return <>
+    <span className="eyebrow"><Archive size={12} /> Portability</span>
+    <p>Export a JSON backup of your whole library, or merge one in without overwriting existing records. Files go to Android’s share sheet — save to Files, Drive, or send anywhere.</p>
+    <div className="btn-row">
+      <Button icon={<Download size={15} />} onClick={() => void exportSignalData().then((backup) => share(`morphiose-backup-${today()}.json`, JSON.stringify(backup, null, 2), 'application/json', 'Backup exported.'))}>Export backup</Button>
+      <label className="btn btn-glass btn-md"><Upload size={15} /><span>Import backup</span><input className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { void importBackup(event.target.files?.[0]); event.target.value = ''; }} /></label>
+    </div>
+    <Button tone="glass" onClick={() => void exportSavedArticlesMarkdown().then((markdown) => share(`morphiose-saved-${today()}.md`, markdown, 'text/markdown', 'Saved articles exported as Markdown.'))}>Export saved as Markdown</Button>
+    <label className="check-row"><input type="checkbox" checked={includeCredentials} onChange={(event) => setIncludeCredentials(event.target.checked)} />I understand a credentials backup includes my Notion token in plain text.</label>
+    <Button tone="ghost" disabled={!includeCredentials} onClick={() => void exportSignalData({ includeCredentials: true }).then((backup) => share(`morphiose-credential-backup-${today()}.json`, JSON.stringify(backup, null, 2), 'application/json', 'Credential backup exported. Protect this file.'))}>Export credentials backup</Button>
+
+    <span className="eyebrow" style={{ marginTop: 10 }}>Optional Notion archive</span>
+    <p>{credentialWarning()}</p>
+    <Field label="Integration token" type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} placeholder="secret_… / ntn_…" />
+    <Field label="Reading Hub database ID" value={databaseId} onChange={(event) => setDatabaseId(event.target.value)} placeholder="32-character database ID" />
+    <div className="btn-row"><Button onClick={() => void saveNotionConfig({ token, databaseId }).then(() => { setConnected(true); toast('Notion connected on this device.', { tone: 'ok' }); }).catch((error: unknown) => toast(errorText(error, 'Could not save Notion settings.'), { tone: 'error' }))}>{connected ? 'Update connection' : 'Connect Notion'}</Button>{connected && <Button tone="ghost" onClick={() => void clearNotionConfig().then(() => { setToken(''); setDatabaseId(''); setConnected(false); toast('Notion disconnected.'); })}>Disconnect</Button>}{connected && <Chip tone="signal">Connected</Chip>}</div>
+  </>;
+}

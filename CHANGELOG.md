@@ -1,5 +1,71 @@
 # Changelog
 
+## 1.0.0 — Android app, e-commerce & marketing digest library — 2026-11-28
+
+**Android app** (`mobile/`, Capacitor 8): a mobile-first build of every extension feature — Feed, Pulse (recap, read-later, taste), Jobs, Product Hunting, Capture and Control room — with a cinematic "Signal Glass" UI. Installable APK in `releases/`.
+
+- Native HTTP for every source (no CORS), with http→https redirects followed; `chrome.*` shim over Capacitor Preferences; Share → MORPHIOSE capture with highlights; OS-scheduled read-later and Monday-recap notifications; offscreen WebView renderer and *Verify* for Product Hunting stores; Android share-sheet exports.
+- Resilient sync: sources cut off by Android (Battery Saver / app in background) are retried automatically on return; startup repair of stored articles.
+- Device-tested fixes: edge-to-edge safe areas, opaque sticky headers, Latin digits regardless of phone locale, no horizontal overflow.
+
+**Digest library** (`features/sources/digest-sources.ts`): ~110 new sources across seven areas — Shopify, e-commerce & DTC, media buying & performance, marketing engineering & MarTech, Claude & AI, n8n & automation, freelancing & agency — including 20 Substack newsletters (picked from Substack's own topic search), Medium tags and publications, DEV tags, and the user's requested sources (joshpocock.com/blog, medium.com/n8n-io, medium.com/tag/n8n, dev.to/t/n8n). Library: 345 sources, 142 with verified live feeds.
+
+- **Feed audit** (`tests/live/feed-audit.live.test.ts`, `LIVE_NET=1`): resolves every library URL through the app's own discovery and parser and regenerates `feed-audit.ts`; website-only entries stay off.
+- **Platform feed conventions** (`platformFeedUrl`): Substack, Medium, DEV, Reddit and GitHub pages resolve to their feeds automatically; `/rss.xml` and `/index.xml` added to conventional paths.
+- **Page sources** (`page-list.ts`, source type `page`): blogs without any feed (Josh Pocock, Anthropic News) are read from their index page — titles from headings, dates from `<time>` or written dates, summaries and thumbnails.
+- **First-sync backfill**: a source's first successful sync looks back 14 days (then 48 hours), so weekly newsletters appear immediately.
+- **Feed parsing**: CDATA titles no longer render as "[object Object]"; HTML descriptions become plain text; entities are decoded; inline images are used when a feed has no media tag.
+- **Digest topics** preset (Control room → Topics) for the seven areas.
+
+## Product Hunting: China sourcing radar — 2026-11-28
+
+New **Product Hunting** workspace (header switcher + sidebar) that searches 11 Chinese wholesale stores and ranks winning-product candidates with a deterministic, explainable algorithm. No AI.
+
+- **Stores** (`features/radar/sources.ts`): Made-in-China, Yiwugo, 17zwd over direct HTTP (verified against live pages); Alibaba, DHgate, Chinagoods, Go2 rendered in a minimized browser window with the user's own session (plain HTTP gets captcha / 403 / empty SPA shells); VVIC, Yicaibao, Makepolo, 53shop searched through the site's own search box. Per-store health, captcha detection ("pass its check, then rescan"), GB2312 decoding.
+- **Extraction** (`extract.ts`, `parse.ts`): layout-agnostic product-grid detection (repeated photo + link + single-price blocks), English/Chinese parsers for price ranges (US$/CN¥/元), MOQ (ignores 88888888-style placeholders), units sold (万/k), rating, reviews, supplier years, verified/sample/dropship flags.
+- **Bilingual lexicon** (`lexicon.ts`): ~125 product concepts that translate English keywords to Chinese for zh-only stores, match the same product across languages, and carry weight class, appeal traits and shipping/compliance risks. Brand/IP detection.
+- **Clustering** (`cluster.ts`): oldest-first leader clustering by product type, IDF-weighted token similarity, concept-only matching across languages, price-ratio guard; stable ids so Watch/Test/Dismiss survive rescans.
+- **Score** (`score.ts`): 0–100 = weighted demand, margin after freight + fees + ad cost, cross-store validation, momentum between scans, MOQ/dropship access, product appeal, competition room, supplier quality, × risk penalties. Every factor shows its detail and whether it is measured or estimated; confidence gates the "Winning" tier.
+- **History**: listings merge across scans (bounded history of sales, price, rank); first-scan listings are baseline so momentum only counts genuinely new sellers and rising sales/rank.
+- Optional `scripting` permission, requested together with store origins only when a rendered store is scanned. CSV export, editable economics (CNY rate, retail band, budget, max MOQ).
+
+## Opportunities: remote & freelance radar — 2026-11-28
+
+Live result (real network, 2026-11-28): the new "Remote & freelance pack" fetched 12 of 13 sources and stored 422 jobs; the Radar showed 51 roles open to an Egypt-based candidate, 44 of them freelance projects.
+
+- **Radar · Remote & Freelance** tab (default): remote roles + freelance/contract work across all regions, ranked.
+- **Remote eligibility** (`core/opportunity-intel.ts`): "Remote, US only", "[EU]", "US Remote", "must be authorized to work in the US", "Oceania only", timezone windows (GMT+2 ± 3h) and structured Himalayas restrictions. Roles you can't take are hidden by default ("Only roles I can take" toggle) and never score as remote fits.
+- **Pay parsing**: hourly / project budget / annual / k-ranges in USD, EUR, GBP, INR, EGP, AED, SAR, AUD, CAD; funding/revenue figures ignored. Budgets compared in USD ("Tiny budget", "Solid project budget"); pay sort uses annualized USD.
+- **Red flags**: pay-to-apply, Telegram/WhatsApp-only contact, commission-only, unpaid, MLM/trading schemes — penalized and shown as a warning.
+- **Profile relevance gate**: the role *title* must be on-profile; generic "software engineer" no longer counts as frontend; backend/QA/off-stack and non-engineering roles no longer reach the top.
+- **Learning from your pipeline**: saved/applied/interview/offer pull similar jobs up, ignored pushes them down (decays over 45 days), with reasons on the card. Freshness boost/decay. Uncapped ranking so budget and freshness still separate 100% skill fits.
+- **New sources (all verified live)**: Himalayas (location + timezone data), Working Nomads, WWR all-jobs + front-end (WWR region/type fields now parsed), Freelancer.com skill feeds (Shopify, Meta ads, Google Ads, React, AI), Mostaql (Arabic freelance market), Reddit hiring boards (combined). One-click "Remote & freelance pack".
+- **Arabic matching**: Arabic track/skill terms (شوبيفاي، سلة، إعلانات ممولة، مسوق إلكتروني، تطوير تطبيق…) and alef/taa-marbuta folding.
+- **Fixed**: Reddit "[For Hire]" self-promotion was counted as jobs; Remotive `software-dev` slug was invalid (API returned a default list); Remotive now ignores categories, so one feed replaces three in the pack; HTML entities in feed titles; "0d ago" → "Today"; badge counts only eligible, unflagged matches.
+- Live evaluation harnesses: `LIVE_DIR=… pnpm vitest run tests/live` (offline snapshot) and `LIVE_NET=1 …` (real network).
+
+## Performance pass + QA — 2026-11-28
+
+Measured with 2,000 stored articles (`tests/perf`, now a regression guard with budgets):
+
+| Path | Before | After |
+|---|---|---|
+| Sync 10 sources × 50 items | 15,531 ms | ~2,400 ms |
+| Build taste profile | 1,336 ms | ~20 ms |
+| Weekly recap | 337 ms | ~22 ms |
+| Personalize + diversify feed | 677 ms | ~85 ms |
+
+- Search: batch indexing (one index load + one serialization per source instead of per article); deserialized index is now cached.
+- Clustering: batch pass loads the 72h window and source priorities once per sync.
+- `normalizeText` memoized; concept aliases precomputed into a lookup map; cheap `conceptTags` path for the interest model and recap.
+- Diversification rewritten from O(n³) to O(n²) with identical output (randomized equivalence test).
+- Feed ordering memoized; scroll progress throttled with requestAnimationFrame (scrolling no longer re-ranks the feed).
+- Taste profile shared between feed and panel; recap streak uses one bulk read.
+- Popup has its own entry (loads ~293 KB instead of the 573 KB dashboard bundle); Opportunities is lazy-loaded.
+- Fixed: "More actions" menu stayed open and covered the note editor's Save button.
+- Fixed: "opportunityies" pluralization; pinned interests show proper names; generic title words no longer learned as interests; Summarizer API now gets an output language.
+- E2E suite updated for the redesigned UI and a reload race; all 3 pass.
+
 ## Read-later reminders + weekly recap — 2026-11-28
 
 - Saving an article schedules a reminder 3 days out; due, unread saves appear in a "Read later" rail panel with Open, Snooze 3d and Done. Un-saving cancels; re-saving does not postpone.

@@ -17,12 +17,12 @@ test('loads the unpacked MV3 dashboard and options surface', async () => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/newtab.html`);
     await expect(page.getByRole('heading', { name: /There is a signal/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sync matrix' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resync news' })).toBeVisible();
     await expect(page.getByPlaceholder('Search stored signals')).toBeVisible();
     const options = await context.newPage();
     await options.goto(`chrome-extension://${extensionId}/options.html`);
     await expect(options.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    await expect(options.getByRole('heading', { name: 'Sources' })).toBeVisible();
+    await expect(options.getByRole('heading', { name: 'Sources', exact: true }).first()).toBeVisible();
     const sidepanel = await context.newPage();
     await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await sidepanel.setViewportSize({ width: 390, height: 844 });
@@ -39,9 +39,9 @@ test('loads the unpacked MV3 dashboard and options surface', async () => {
     await page.getByRole('combobox', { name: 'Filter by website' }).focus();
     await page.keyboard.press('/');
     await expect(page.getByRole('combobox', { name: 'Filter by website' })).toBeFocused();
-    await page.getByRole('button', { name: 'Sync matrix' }).focus();
+    await page.getByRole('button', { name: 'Resync news' }).focus();
     await page.keyboard.press('Control+/');
-    await expect(page.getByRole('button', { name: 'Sync matrix' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Resync news' })).toBeFocused();
     await page.keyboard.press('/');
     await expect(page.getByRole('textbox', { name: 'Search stored signals' })).toBeFocused();
   } finally { await context?.close(); }
@@ -77,6 +77,8 @@ test('supports local article triage actions after persistence', async () => {
     await page.getByRole('button', { name: 'Add note' }).click();
     await page.getByRole('textbox', { name: 'Note for Functional local story' }).fill('Keep this takeaway.');
     await page.getByRole('button', { name: 'Save note' }).click();
+    // Wait for the write to land before reloading (reload can abort an in-flight IndexedDB transaction).
+    await expect(page.getByText('Note: Keep this takeaway.', { exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Unsave: Functional local story' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Mark unread: Functional local story' })).toBeVisible();

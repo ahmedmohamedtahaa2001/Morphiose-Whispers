@@ -7,14 +7,18 @@ import type { Article, Source } from '../../infra/storage/types';
 import { cleanupExpiredArticles } from '../../infra/storage/retention';
 import { rankArticle } from '../../core/rank';
 import { rankedFeedCandidates } from '../../core/feed-discovery';
-import { indexArticle } from '../search';
-import { assignArticleCluster } from '../dedup/clusters';
+import { indexArticles } from '../search';
+import { assignArticleClusters } from '../dedup/clusters';
 import { keywordRelevance, suggestArticleTags } from '../tagging/keywords';
+import { extractPageArticles } from '../sources/page-list';
 
 export type IngestionResult = { sourceId: string; status: 'success' | 'not_modified' | 'error'; count: number; error?: string };
 export type SourcePreview = { feedUrl: string; discovered: boolean; articles: Article[] };
 export const DEFAULT_ARTICLE_AGE_HOURS = 48;
 const ARTICLE_MAX_AGE_MS = DEFAULT_ARTICLE_AGE_HOURS * 60 * 60 * 1000;
+/** A source's first successful sync looks back further, so weekly newsletters have something to show on day one. */
+export const FIRST_SYNC_AGE_DAYS = 14;
+const FIRST_SYNC_MAX_AGE_MS = FIRST_SYNC_AGE_DAYS * 24 * 60 * 60 * 1000;
 
 type ResolvedFeed = { feedUrl: string; text: string; etag?: string; lastModified?: string };
 
@@ -48,7 +52,7 @@ export async function previewSource(feedUrl: string, siteUrl = feedUrl, options:
 
 export async function ingestSource(source: Source, topics: TopicRule[], mode: TopicMode, options: { fetchImpl?: typeof fetch; now?: number } = {}): Promise<IngestionResult> {
   const now = options.now ?? Date.now();
-  const cutoff = now - ARTICLE_MAX_AGE_MS;
+  const cutoff = now - (source.lastSuccessAt ? ARTICLE_MAX_AGE_MS : FIRST_SYNC_MAX_AGE_MS);
   const result = await fetchFeed(source.feedUrl, { etag: source.etag, lastModified: source.lastModified }, options);
   if (result.kind === 'not_modified') {
     await db.sources.update(source.id, { lastFetchedAt: Date.now(), lastError: undefined });
@@ -63,11 +67,13 @@ export async function ingestSource(source: Source, topics: TopicRule[], mode: To
   let resolvedCache = { etag: result.etag, lastModified: result.lastModified };
   const safeParse = (text: string, baseUrl: string) => { try { return parseFeed(text, source.id, Date.now(), baseUrl); } catch { return []; } };
   const looksLikeHtml = /<!doctype\s+html|<html[\s>]/i.test(feedText);
-  let parsed = looksLikeHtml ? [] : safeParse(feedText, source.feedUrl);
-  if (parsed.length === 0 && source.type !== 'manual') {
+  let parsed = source.type === 'page' ? extractPageArticles(feedText, source.feedUrl, source.id) : looksLikeHtml ? [] : safeParse(feedText, source.feedUrl);
+  if (parsed.length === 0 && source.type !== 'manual' && source.type !== 'page') {
     const resolved = await resolveFeedFromPage(feedText, source.siteUrl, source.id, options);
     if (resolved) { feedText = resolved.text; resolvedFeedUrl = resolved.feedUrl; resolvedCache = { etag: resolved.etag, lastModified: resolved.lastModified }; parsed = safeParse(feedText, resolved.feedUrl); }
   }
+  // No feed anywhere: fall back to reading the posts listed on the page itself.
+  if (parsed.length === 0 && looksLikeHtml && source.type !== 'manual') parsed = extractPageArticles(feedText, source.feedUrl, source.id);
   if (parsed.length === 0) {
     const message = 'The source responded, but no readable RSS or Atom entries were found.';
     await db.sources.update(source.id, { lastFetchedAt: Date.now(), lastError: message });
@@ -85,10 +91,11 @@ export async function ingestSource(source: Source, topics: TopicRule[], mode: To
     for (const article of eligible) await upsertArticle(article, { index: false });
     await db.sources.update(source.id, { feedUrl: resolvedFeedUrl, etag: resolvedCache.etag, lastModified: resolvedCache.lastModified, lastFetchedAt: Date.now(), lastSuccessAt: Date.now(), lastError: undefined });
   });
-  for (const article of eligible) {
-    const saved = await db.articles.where('canonicalUrl').equals(article.canonicalUrl).first();
-    if (saved) await indexArticle(await assignArticleCluster(saved.id) ?? saved);
-  }
+  // Batch: one cluster pass and one search-index write per source (was per article).
+  const stored = await db.articles.where('canonicalUrl').anyOf(eligible.map((article) => article.canonicalUrl)).toArray();
+  const order = new Map(eligible.map((article, index) => [article.canonicalUrl, index]));
+  const storedIds = [...new Set(stored.sort((a, b) => (order.get(a.canonicalUrl) ?? 0) - (order.get(b.canonicalUrl) ?? 0)).map((article) => article.id))];
+  await indexArticles(await assignArticleClusters(storedIds));
   return { sourceId: source.id, status: 'success', count: eligible.length };
 }
 

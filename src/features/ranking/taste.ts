@@ -1,7 +1,7 @@
 import { db } from '../../infra/storage/db';
 import type { Article, BehaviorSignal, BehaviorSignalKind, TasteSettings } from '../../infra/storage/types';
 import { matchTopics, normalizeText } from '../../core/topics';
-import { isConceptTag, normalizeTagKey, suggestArticleTags } from '../tagging/keywords';
+import { canonicalizeTag, conceptTags, isConceptTag, normalizeTagKey } from '../tagging/keywords';
 
 /**
  * Local interest model ("taste profile").
@@ -26,7 +26,7 @@ const PIN_STRENGTH = 1;
 const MUTE_STRENGTH = -1.5;
 export const KIND_WEIGHT: Record<BehaviorSignalKind, number> = { opened: 1, read: 2, saved: 4, more_like_this: 5, hidden: -3, less_like_this: -4 };
 export const FEATURE_WEIGHT: Record<FeatureKind, number> = { topic: 1, tag: 0.8, source: 0.5, keyword: 0.35 };
-const STOPWORDS = new Set(['this', 'that', 'with', 'from', 'your', 'have', 'will', 'what', 'when', 'about', 'into', 'more', 'than', 'they', 'their', 'just', 'like', 'make', 'over', 'how', 'why', 'new', 'best', 'guide', 'year', 'week', 'today', 'need', 'know', 'using', 'use', 'does', 'here', 'should', 'could', 'would', 'after', 'before', 'which', 'these', 'those', 'other', 'every', 'most', 'some', 'only', 'also', 'into', 'top', 'ways', 'tip']);
+const STOPWORDS = new Set(['this', 'that', 'with', 'from', 'your', 'have', 'will', 'what', 'when', 'about', 'into', 'more', 'than', 'they', 'their', 'just', 'like', 'make', 'over', 'how', 'why', 'new', 'best', 'guide', 'year', 'week', 'today', 'need', 'know', 'using', 'use', 'does', 'here', 'should', 'could', 'would', 'after', 'before', 'which', 'these', 'those', 'other', 'every', 'most', 'some', 'only', 'also', 'into', 'top', 'ways', 'tip', 'update', 'news', 'release', 'launch', 'announc', 'post', 'article', 'detail', 'look', 'team', 'roundup', 'week', 'daily', 'part']);
 
 export const DEFAULT_TASTE_SETTINGS: TasteSettings = { id: 'taste', enabled: true, pinned: [], muted: [] };
 
@@ -88,7 +88,9 @@ export function buildProfile(input: { signals: BehaviorSignal[]; featuresByArtic
 
 function fallbackInterest(key: string, labels?: Record<string, string>): Interest {
   const [kind, ...rest] = key.split(':');
-  return { key, kind: (kind as FeatureKind) ?? 'tag', label: labels?.[key] ?? rest.join(':'), strength: 0, evidence: 0 };
+  const raw = rest.join(':');
+  // Pinned-by-typing interests have no stored label: show the concept's proper name ("React", not "react").
+  return { key, kind: (kind as FeatureKind) ?? 'tag', label: labels?.[key] ?? (kind === 'tag' || kind === 'keyword' ? canonicalizeTag(raw) : raw), strength: 0, evidence: 0 };
 }
 
 /** Points to add to an article's base score, plus human-readable reasons. */
@@ -140,6 +142,7 @@ export async function getTasteSettings(): Promise<TasteSettings> {
 export async function updateTasteSettings(patch: Partial<Omit<TasteSettings, 'id'>>): Promise<TasteSettings> {
   const next = { ...await getTasteSettings(), ...patch, id: 'taste' as const };
   await db.tasteSettings.put(next);
+  invalidateTasteProfile();
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('signal-taste-changed'));
   return next;
 }
@@ -157,8 +160,22 @@ export async function resetTaste(): Promise<TasteSettings> {
   return updateTasteSettings({ resetAt: Date.now(), pinned: [], muted: [] });
 }
 
-/** Loads signals and their articles from IndexedDB and builds the live profile. */
-export async function loadTasteProfile(now = Date.now()): Promise<TasteProfile> {
+// Feed and Taste panel both ask for the profile on every change event; share
+// one in-flight build per change instead of rebuilding it per consumer.
+let profileCache: { version: number; promise: Promise<TasteProfile> } | undefined;
+let profileVersion = 0;
+export function invalidateTasteProfile(): void { profileVersion += 1; }
+
+/** Loads signals and their articles from IndexedDB and builds the live profile (memoized until invalidated). */
+export function loadTasteProfile(now?: number): Promise<TasteProfile> {
+  if (now === undefined && profileCache?.version === profileVersion) return profileCache.promise;
+  const version = profileVersion;
+  const promise = buildTasteProfileFromDb(now ?? Date.now());
+  if (now === undefined) { profileCache = { version, promise }; promise.catch(() => { if (profileCache?.promise === promise) profileCache = undefined; }); }
+  return promise;
+}
+
+async function buildTasteProfileFromDb(now: number): Promise<TasteProfile> {
   const [settings, signals, topics, sources] = await Promise.all([getTasteSettings(), db.signals.toArray(), db.topics.toArray(), db.sources.toArray()]);
   const articleIds = [...new Set(signals.map((signal) => signal.articleId))];
   const articles = (await db.articles.bulkGet(articleIds)).filter((article): article is Article => Boolean(article));
@@ -167,7 +184,7 @@ export async function loadTasteProfile(now = Date.now()): Promise<TasteProfile> 
   const sourceNames = Object.fromEntries(sources.map((source) => [source.id, source.displayName]));
   const featuresByArticle = new Map(articles.map((article) => {
     const matched = matchTopics(article.title, article.excerpt, enabledTopics, 'source_only').matchedTopicIds;
-    const decorated = { ...article, matchedTopicIds: [...new Set([...article.matchedTopicIds, ...matched])], tags: suggestArticleTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }) };
+    const decorated = { ...article, matchedTopicIds: [...new Set([...article.matchedTopicIds, ...matched])], tags: conceptTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }) };
     return [article.id, articleFeatures(decorated, { topics: topicNames, sources: sourceNames })];
   }));
   const labels: Record<string, string> = {};

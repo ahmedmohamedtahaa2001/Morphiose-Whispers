@@ -1,7 +1,7 @@
 import { db } from '../infra/storage/db';
 import type { Article, BehaviorSignalKind, DailyActivity } from '../infra/storage/types';
 import { articleFeatures } from './ranking/taste';
-import { suggestArticleTags } from './tagging/keywords';
+import { conceptTags } from './tagging/keywords';
 import { dueReminders } from './reminders';
 
 const DAY = 86_400_000;
@@ -47,9 +47,12 @@ export async function computeWeeklyRecap(now = Date.now()): Promise<WeeklyRecap>
   const days = thisWeek.map((key) => { const row = rows.get(key); return { date: key, weekday: new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { weekday: 'narrow' }), total: engagement(row), read: row?.read ?? 0 }; });
 
   // Streak counts back from today (or yesterday, so an un-started today doesn't break it).
+  // One bulk read for a year of days instead of up to 366 sequential reads.
+  const yearKeys = Array.from({ length: 366 }, (_, offset) => localDateKey(now - offset * DAY));
+  const year = await db.activity.bulkGet(yearKeys);
   let streak = 0;
-  for (let offset = engagement(await db.activity.get(localDateKey(now))) > 0 ? 0 : 1; offset < 366; offset += 1) {
-    if (engagement(await db.activity.get(localDateKey(now - offset * DAY))) > 0) streak += 1; else break;
+  for (let offset = engagement(year[0]) > 0 ? 0 : 1; offset < year.length; offset += 1) {
+    if (engagement(year[offset]) > 0) streak += 1; else break;
   }
 
   const weekStart = now - 7 * DAY;
@@ -60,7 +63,7 @@ export async function computeWeeklyRecap(now = Date.now()): Promise<WeeklyRecap>
   const interestCounts = new Map<string, number>();
   const sourceCounts = new Map<string, number>();
   for (const article of articles) {
-    const features = articleFeatures({ ...article, tags: suggestArticleTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }) }, names);
+    const features = articleFeatures({ ...article, tags: conceptTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }) }, names);
     features.filter((feature) => feature.kind === 'topic' || feature.kind === 'tag').forEach((feature) => interestCounts.set(feature.label, (interestCounts.get(feature.label) ?? 0) + 1));
     features.filter((feature) => feature.kind === 'source' && names.sources[feature.key.slice(7)]).forEach((feature) => sourceCounts.set(feature.label, (sourceCounts.get(feature.label) ?? 0) + 1));
   }

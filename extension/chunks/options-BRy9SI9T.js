@@ -1,1 +1,0 @@
-import{j as e,S as t,c as r,R as s}from"./SignalShell-C-dg26A4.js";function n(){return e.jsx(t,{surface:"options"})}r.createRoot(document.getElementById("app")).render(e.jsx(s.StrictMode,{children:e.jsx(n,{})}));

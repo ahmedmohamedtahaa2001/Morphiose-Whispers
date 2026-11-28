@@ -1,7 +1,9 @@
+import { FEED_AUDIT } from './feed-audit';
+import { DIGEST_MEDIUM_TOPICS, DIGEST_SOURCES } from './digest-sources';
 import { db } from '../../infra/storage/db';
 import type { Source, SourceType } from '../../infra/storage/types';
 
-export type SourceGroup = 'Shopify Development' | 'Shopify & E-commerce News' | 'Marketing & Strategy' | 'SEO' | 'Paid Ads' | 'CRO, Analytics & Email' | 'Front-end Development' | 'Ecommerce UI & UX' | 'Creative Inspiration' | 'Creative Research' | 'Trends & Research' | 'Medium Topics';
+export type SourceGroup = 'Shopify Development' | 'Shopify & E-commerce News' | 'Marketing & Strategy' | 'SEO' | 'Paid Ads' | 'CRO, Analytics & Email' | 'Front-end Development' | 'Ecommerce UI & UX' | 'Creative Inspiration' | 'Creative Research' | 'Trends & Research' | 'Medium Topics' | 'E-commerce & DTC' | 'Media Buying & Performance' | 'Marketing Engineering & MarTech' | 'Claude & AI' | 'n8n & Automation' | 'Freelancing & Agency';
 export type DefaultSource = { displayName: string; url: string; group: SourceGroup; type?: SourceType };
 
 const ADDITIONAL_SOURCES: DefaultSource[] = [
@@ -237,12 +239,13 @@ export const DEFAULT_SOURCES: DefaultSource[] = [
   { displayName: 'Product Hunt', url: 'https://www.producthunt.com', group: 'Trends & Research' },
   { displayName: 'eMarketer', url: 'https://www.emarketer.com', group: 'Trends & Research' },
 
-  ...MEDIUM_TOPICS.map((topic): DefaultSource => ({
+  ...[...MEDIUM_TOPICS, ...DIGEST_MEDIUM_TOPICS.filter((topic) => !MEDIUM_TOPICS.some((existing) => existing.toLowerCase() === topic.toLowerCase()))].map((topic): DefaultSource => ({
     displayName: `Medium · ${topic}`,
     url: `https://medium.com/feed/tag/${topic.toLocaleLowerCase().replace(/\s+/g, '-')}`,
     group: 'Medium Topics',
   })),
   ...ADDITIONAL_SOURCES,
+  ...DIGEST_SOURCES,
 ];
 
 export function normalizeSourcePage(value: string): string {
@@ -255,6 +258,14 @@ export function normalizeSourcePage(value: string): string {
 }
 
 let ensurePromise: Promise<Source[]> | undefined;
+
+/** Audited feed for a library page: the verified feed URL, null for "no feed", undefined if never audited. */
+export function auditedFeed(url: string): string | null | undefined {
+  if (url in FEED_AUDIT) return FEED_AUDIT[url];
+  const page = normalizeSourcePage(url);
+  const hit = Object.entries(FEED_AUDIT).find(([key]) => { try { return normalizeSourcePage(key) === page; } catch { return false; } });
+  return hit ? hit[1] : undefined;
+}
 
 async function ensureDefaultSourcesInternal(): Promise<Source[]> {
   const existing = await db.sources.toArray();
@@ -270,13 +281,16 @@ async function ensureDefaultSourcesInternal(): Promise<Source[]> {
         catch { return false; }
       });
       const keep = matches.find((source) => source.enabled) ?? matches[0];
+      // 'page' sources have no feed by design: their posts are read from the page (features/sources/page-list).
+      const audited = item.type === 'page' ? pageUrl : auditedFeed(item.url);
       if (keep) {
-        const patch: Partial<Source> = { group: item.group };
-        if (!keep.enabled && keep.feedUrl === keep.siteUrl) patch.feedUrl = pageUrl;
+        const patch: Partial<Source> = { group: item.group, noFeed: audited === null, ...(item.type === 'page' ? { type: 'page' as const, feedUrl: pageUrl } : {}) };
+        // Point untouched library entries at their verified feed, which skips discovery on every refresh.
+        if (keep.feedUrl === keep.siteUrl || keep.feedUrl === pageUrl) patch.feedUrl = audited ?? pageUrl;
         await db.sources.update(keep.id, patch);
         continue;
       }
-      const source: Source = { id: crypto.randomUUID(), type: item.type ?? 'rss', siteUrl: pageUrl, feedUrl: pageUrl, displayName: item.displayName, group: item.group, enabled: false, priority: 0, topicIds: [], createdAt: Date.now() };
+      const source: Source = { id: crypto.randomUUID(), type: item.type ?? 'rss', siteUrl: pageUrl, feedUrl: audited ?? pageUrl, displayName: item.displayName, group: item.group, enabled: false, priority: 0, topicIds: [], createdAt: Date.now(), ...(audited === null ? { noFeed: true } : {}) };
       await db.sources.add(source);
       existing.push(source);
       added.push(source);

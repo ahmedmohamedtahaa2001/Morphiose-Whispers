@@ -1,90 +1,125 @@
-# Morphiose Whispers
+# MORPHIOSE Whispers
 
-**A private, local-first intelligence reader for Chrome.**
+**A private, local-first intelligence reader for e-commerce, marketing and AI — as an Android app and a Chrome extension.**
 
-Morphiose Whispers helps you follow the topics and sources you choose, triage new articles, and keep useful notes without requiring an account or a hosted backend. It runs as a Chrome extension with a new-tab dashboard, side panel, popup, and options page.
+MORPHIOSE follows the sources you choose, ranks what's new with a taste model that learns on your device, and keeps your saved reads, notes and job pipeline on your own phone or browser. No account, no ads, no tracking, no backend.
+
+<p align="center">
+  <img src="docs/screenshots/mobile-feed.png" width="200" alt="Feed screen with the cinematic hero and ranked articles">
+  <img src="docs/screenshots/mobile-article.png" width="200" alt="Article sheet with reader mode, AI summary, notes and Notion archive">
+  <img src="docs/screenshots/mobile-pulse.png" width="200" alt="Pulse screen with the weekly recap chart and streak">
+  <img src="docs/screenshots/mobile-jobs.png" width="200" alt="Jobs screen with match scores and eligibility">
+</p>
+
+## Download and install
+
+Both installers live in the [`releases/`](releases) folder of this repository.
+
+### Android app (APK)
+
+1. On your phone, open **[`releases/MORPHIOSE-1.0.0.apk`](https://github.com/ahmedmohamedtahaa2001/Morphiose-Whispers/raw/main/releases/MORPHIOSE-1.0.0.apk)** and download it.
+2. Open the downloaded file. If Android asks, allow your browser or Files app to **install unknown apps**.
+3. Tap **Install**, then open **MORPHIOSE**.
+
+Requires Android 7.0 or newer. To install from a computer instead: `adb install releases/MORPHIOSE-1.0.0.apk`.
+
+### Chrome extension
+
+1. Download **[`releases/morphiose-extension-v1.0.0.zip`](https://github.com/ahmedmohamedtahaa2001/Morphiose-Whispers/raw/main/releases/morphiose-extension-v1.0.0.zip)** and unzip it (or clone the repo and use the ready-built [`extension/`](extension) folder).
+2. Open `chrome://extensions` and switch on **Developer mode** (top right).
+3. Click **Load unpacked** and select the unzipped folder.
+4. Open a new tab — that's your dashboard. Settings live under the extension's **Options**.
+
+Works in Chrome, Edge, Brave and other Chromium browsers.
+
+## Getting started (2 minutes)
+
+1. Open **Control room** (the sliders icon) → **Curated library** → **Enable** the categories you care about. Only sources that publish a live feed are switched on.
+2. Pull down on the Feed (or press **Resync news** in the extension) to fetch. A source's first sync looks back 14 days, so even weekly newsletters show up immediately.
+3. Optional: **Topics → Add the 7 digest topics** to tag and filter the feed by area, and **Pulse → Nudges** for a daily read-later reminder and a Monday recap.
+4. Save anything from any app with **Share → MORPHIOSE** (Android) or the toolbar popup / right-click menu (Chrome).
+
+> **Android tip:** with Battery Saver on, Android cuts network access for apps that are not on screen. Keep MORPHIOSE open during a big first sync, or set it to *Unrestricted* in **Settings → Apps → MORPHIOSE → Battery**. Sources interrupted that way are retried automatically the next time you open the app.
+
+## What it covers — the e-commerce & marketing digest
+
+A curated library of **345 sources** (142 with verified live feeds, including 20 Substack newsletters and 40+ Medium tags), checked against the live web by an automated feed audit. Sites without a feed are listed as *website only* and stay off.
+
+| Area | Examples |
+| --- | --- |
+| **Shopify & Shopify development** — Liquid, themes, apps, APIs, storefront performance | Shopify Engineering, Shopify *In Stock* (Substack), Shopify dev changelog, DEV `#shopify`, Medium *Shopify Development* |
+| **E-commerce & DTC** | Practical Ecommerce, Modern Retail, Triple Whale, Retailgentic, A Better Lemonade Stand |
+| **Media buying & performance marketing** — Meta, Google & TikTok Ads, creative testing, attribution | Jon Loomer, Common Thread Collective, Google Ads & Commerce blog, *Because of Marketing*, Medium *Google Ads · TikTok Ads · Attribution* |
+| **Marketing engineering, MarTech, tracking, analytics, CRO & growth engineering** | Chiefmartec, MarTech.org, The Martech Weekly, Amplitude, PostHog, Growth.Design, *Full-Stack Growth* |
+| **Claude & Claude Code** — marketing use cases, agents, skills, workflows | Claude blog, Anthropic News, Claude Code releases, Simon Willison, Latent Space, Kieran Flanagan, *Behind the Craft*, DEV `#claude`, Medium *Claude Code* |
+| **n8n & marketing automation** | n8n blog, n8n on Medium, Medium `#n8n`, DEV `#n8n`, Josh Pocock, Sabrina Ramonov, *GenAI Unplugged* |
+| **Freelancing, client acquisition, pricing, positioning & agency building** | Close, Double Your Freelancing, Ness Labs, OkDork, *Freelance Magic*, *How To Go Freelance*, Medium *Client Acquisition · Agency* |
+
+The full list, with the reasoning behind it, is in [`docs/ecommerce_marketing_resource_directory.md`](docs/ecommerce_marketing_resource_directory.md). You can add any site yourself: paste a feed or page URL (including Medium, Substack, DEV, Reddit and GitHub pages) and MORPHIOSE finds the feed and previews it before you follow. Blogs with no feed at all can still be followed — their posts are read from the blog's index page.
 
 ## Features
 
-- **Your sources, your choice:** Add RSS/Atom feeds, discover feeds from pages, and enable or remove sources yourself. The extension requests host access only when you enable a source.
-- **A focused reading queue:** Filter and rank articles by topic, freshness, and source; search, deduplicate, save, mark read, hide, and undo.
-- **Local knowledge capture:** Keep notes and reading state in browser storage, and export or restore a backup. OPML is supported for feed portability.
-- **Opportunities workspace:** Track selected public job feeds and APIs, manage application status and follow-ups, and use editable links for external searches.
-- **Optional integrations:** Notion archiving is opt-in. The core reader works without Notion, AI services, or a hosted account.
-- **Designed with privacy in mind:** Feed data and personal reading state stay in your browser by default. The extension does not scrape logged-in sites or run a background collector for them.
+- **Feed** — local ranking with a taste model (opens, reads, saves, hides; older behavior fades), diversification, duplicate clustering across sources, search, topic/tag/website/time filters, *more / less like this*, swipe to save or hide.
+- **Reader & AI** — reader mode pulls the full article text; optional Gemini summaries run only when you tap them, with your own API key stored on the device.
+- **Pulse** — weekly recap, reading streak, read-later queue with snooze, daily digest, and an editable view of what the taste model learned (pin, mute, reset).
+- **Jobs (Opportunities)** — remote and freelance boards matched to Shopify, media buying, AI-builder and dev tracks, with eligibility checks ("open worldwide" vs. "US only"), scam flags, a status pipeline, notes, follow-ups, quick searches, communities and reusable proposal snippets.
+- **Product Hunting** — scans Chinese wholesale stores, groups the same product across stores and languages, and scores it transparently (demand, margin after shipping and ads, MOQ, momentum, competition, risks). On Android, JS-only stores render in a hidden in-app browser; *Verify* lets you pass a store's bot check once.
+- **Capture** — save any link with an optional note and highlighted quote.
+- **Your data** — JSON backup and import, Markdown export of saved reads, optional Notion archive, OPML support in the extension.
 
-## Install in Chrome
+## Privacy
 
-There is no Chrome Web Store release yet. Build the extension locally and load it as an unpacked extension:
+Everything — library, reading history, notes, learned interests and credentials — is stored locally (IndexedDB / Android app storage). Network requests go only to the sources you enable, plus Gemini or Notion if you connect them. Exports are files you choose to share.
 
-1. Install Node.js 20 or newer and [pnpm](https://pnpm.io/).
-2. Clone this repository and install dependencies:
+## Build from source
 
-   ```bash
-   corepack pnpm install
-   ```
-
-3. Create a production build:
-
-   ```bash
-   corepack pnpm build
-   ```
-
-4. Open `chrome://extensions` and turn on **Developer mode**.
-5. Choose **Load unpacked** and select the generated `.output/chrome-mv3` directory.
-
-Open the extension's Options page to configure sources and topics. Use the new tab dashboard to read, and the toolbar popup or side panel for quick actions.
-
-## Development
+Requirements: Node.js 20+ and pnpm (via `corepack`). For Android also **JDK 21** (Gradle 8.14 does not run on newer JDKs) and the Android SDK (platform 36, build-tools 36).
 
 ```bash
 corepack pnpm install
-corepack pnpm dev
-corepack pnpm lint
-corepack pnpm typecheck
-corepack pnpm test
-corepack pnpm build
+
+# Chrome extension → .output/chrome-mv3 and ./extension
+corepack pnpm build && node scripts/package-extension.mjs
+
+# Android app → mobile/android/app/build/outputs/apk/release/app-release.apk
+export JAVA_HOME=/path/to/jdk-21 ANDROID_HOME=/path/to/android-sdk
+corepack pnpm mobile:apk          # signed release (needs your own keystore, see mobile/README.md)
+corepack pnpm mobile:apk:debug    # debug build, no keystore needed
+corepack pnpm mobile:dev          # browser preview of the mobile UI at http://localhost:5180
 ```
 
-To run the browser end-to-end tests:
+Quality checks:
 
 ```bash
-corepack pnpm test:e2e
+corepack pnpm lint
+corepack pnpm typecheck
+corepack pnpm test                                             # unit tests
+corepack pnpm test:e2e                                         # extension end-to-end (Playwright)
+LIVE_NET=1 corepack pnpm vitest run tests/live/feed-audit.live.test.ts   # re-audit the source library against the live web
 ```
 
-The `test:e2e` script builds the extension before running Playwright. For a fast credential-pattern scan, run `corepack pnpm secrets:check`.
-
-## Privacy and permissions
-
-- Core feed, notes, and reading data are stored locally in the browser.
-- Network requests are made to sources you choose. Optional host permissions are requested when you enable a source.
-- Notion is an optional integration. Connecting it sends the items you choose to archive to your configured Notion workspace; its token is stored locally by the extension.
-- Chrome alarms can refresh Opportunities while Chrome is running, but cannot wake a sleeping computer or run after Chrome has been fully shut down.
-- External search links open the selected public site. Morphiose Whispers does not scrape authenticated job boards or bypass site access controls.
-
-Review requested permissions and optional integrations before use, and only enable sources and services you trust.
+Android specifics — how the extension's browser APIs map to the phone (native HTTP, share target, notifications, offscreen renderer) and how release signing works — are documented in [`mobile/README.md`](mobile/README.md).
 
 ## Project structure
 
 ```text
 src/
-  entrypoints/   Dashboard, background worker, popup, side panel, and options
-  features/      Feed, ranking, search, reader, tagging, and opportunities
-  core/          Shared domain logic
-  adapters/      Feed adapters
-  infra/         Browser, storage, and HTTP infrastructure
-  integrations/  Optional third-party integrations
-tests/           Unit and browser end-to-end tests
+  features/      Ingestion, ranking & taste, search, reader, recap, reminders, opportunities, product hunting
+  features/sources/   Curated library, digest sources, feed audit, page-list reader for feedless blogs
+  core/          Shared domain logic (topics, jobs, feed discovery)
+  adapters/      RSS/Atom parsing
+  infra/         Storage (Dexie/IndexedDB), HTTP, browser permissions
+  integrations/  Notion
+  components/    Chrome extension UI (new tab, side panel, popup, options)
+  entrypoints/   Extension entrypoints and background worker
+mobile/          Android app: mobile-first UI + Capacitor native project (see mobile/README.md)
+releases/        Installable APK and extension zip
+tests/           Unit tests, live-network audits, Playwright e2e
+docs/            Resource directory and screenshots
 ```
-
-The extension is built with [WXT](https://wxt.dev/), React, TypeScript, and Dexie/IndexedDB. See [`signal_codex/ARCHITECTURE.md`](./signal_codex/ARCHITECTURE.md) for architecture notes and [`CHANGELOG.md`](./CHANGELOG.md) for project updates.
 
 ## Contributing
 
-Bug reports and focused contributions are welcome. Please run lint, typecheck, tests, and a production build before submitting changes. When adding a source adapter, use public endpoints, validate links, and add fixture-based tests for successful and invalid responses.
+Bug reports and focused pull requests are welcome. Please run lint, typecheck and tests before submitting. When adding sources, prefer public feeds, then re-run the feed audit so the library stays accurate.
 
-## Project status
-
-This project is under active development. There is no Chrome Web Store release yet, and optional features such as AI services and cross-device sync are not part of the local-first core.
-# Morphiose-Whispers
-# Morphiose-Whispers
+See [`CHANGELOG.md`](CHANGELOG.md) for release notes.

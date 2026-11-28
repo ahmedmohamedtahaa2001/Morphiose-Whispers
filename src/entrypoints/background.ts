@@ -38,17 +38,24 @@ export default defineBackground(() => {
     if (reset || !existing) await chrome.alarms.create('signal-refresh-daily', { delayInMinutes: 1440, periodInMinutes: 1440 });
   };
   const scheduleOpportunityRefresh = async () => { await chrome.alarms.create('morphiose-opportunities-daily', { delayInMinutes: 1, periodInMinutes: 1440 }); };
-  const runOpportunityRefresh = async () => {
+  // Single-flight: the daily alarm, the catch-up check and a manual Refresh can overlap. Two concurrent
+  // runs each see the other's inserts as duplicates (so the user is told "0 new") and can double-insert.
+  let opportunityRefreshInFlight: ReturnType<typeof runOpportunityRefreshOnce> | undefined;
+  const runOpportunityRefresh = () => {
+    opportunityRefreshInFlight ??= runOpportunityRefreshOnce().finally(() => { opportunityRefreshInFlight = undefined; });
+    return opportunityRefreshInFlight;
+  };
+  async function runOpportunityRefreshOnce() {
     const summary = await refreshOpportunitySources();
     const settings = await db.opportunitySettings.get('opportunities');
     const jobs = await db.jobs.toArray();
     const states = await db.jobStates.toArray();
     const stateMap = new Map(states.map((state) => [state.jobId, state.status]));
-    const newHighMatch = jobs.filter((job) => job.matchScore >= 70 && job.fetchedAt > (settings?.lastVisitedAt ?? 0) && (stateMap.get(job.id) ?? 'new') === 'new').length;
+    const newHighMatch = jobs.filter((job) => job.matchScore >= 70 && job.eligibility !== 'restricted' && !job.flags?.length && job.fetchedAt > (settings?.lastVisitedAt ?? 0) && (stateMap.get(job.id) ?? 'new') === 'new').length;
     await chrome.action.setBadgeBackgroundColor({ color: '#00E676' });
     await chrome.action.setBadgeText({ text: newHighMatch > 0 ? String(Math.min(newHighMatch, 99)) : '' });
     return summary;
-  };
+  }
   const catchUpOpportunities = async () => {
     const enabled = await db.jobSources.filter((source) => source.enabled).toArray();
     if (enabled.some((source) => !source.lastFetchedAt || Date.now() - source.lastFetchedAt > 23 * 60 * 60 * 1000)) await runOpportunityRefresh();

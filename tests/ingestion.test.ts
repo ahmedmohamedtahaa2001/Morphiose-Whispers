@@ -11,8 +11,18 @@ describe('ingestion service', () => {
     const result = await ingestSource(source, [{ id: 'shopify', label: 'Shopify', includePhrases: ['shopify'], excludePhrases: [] }], 'strict', { fetchImpl });
     expect(result).toMatchObject({ status: 'success', count: 1 }); expect(await db.articles.count()).toBe(1); expect((await db.sources.get(source.id))?.etag).toBe('v1'); expect(await db.articleStates.count()).toBe(1);
   });
-  it('stores only articles published within the last 48 hours', async () => {
+  it('looks back 14 days on a source’s first sync, so weekly newsletters show up immediately', async () => {
     const source = await addSource({ feedUrl: 'https://example.com/feed.xml', siteUrl: 'https://example.com', displayName: 'Example', type: 'rss' });
+    const now = Date.UTC(2026, 9, 18, 12);
+    const item = (slug: string, hours: number) => `<item><title>Newsletter ${slug}</title><link>https://example.com/${slug}</link><pubDate>${new Date(now - hours * 3_600_000).toUTCString()}</pubDate></item>`;
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(`<rss><channel>${item('week', 24 * 6)}${item('stale', 24 * 15)}</channel></rss>`, { headers: { 'content-type': 'application/rss+xml' } }));
+    const result = await ingestSource(source, [], 'source_only', { fetchImpl, now });
+    expect(result.count).toBe(1);
+    expect(await db.articles.toCollection().primaryKeys()).toEqual([`${source.id}:https://example.com/week`]);
+  });
+  it('stores only articles published within the last 48 hours once a source has synced', async () => {
+    const added = await addSource({ feedUrl: 'https://example.com/feed.xml', siteUrl: 'https://example.com', displayName: 'Example', type: 'rss' });
+    const source = { ...added, lastSuccessAt: Date.UTC(2026, 9, 17) };
     const now = Date.UTC(2026, 9, 18, 12);
     const recent = new Date(now - 47 * 60 * 60 * 1000).toUTCString();
     const old = new Date(now - 49 * 60 * 60 * 1000).toUTCString();

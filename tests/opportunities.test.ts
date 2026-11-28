@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addManualJobFeed, ensureOpportunityDefaults, refreshOpportunitySources } from '../src/features/opportunities/service';
 import { db } from '../src/infra/storage/db';
+import { MATCHING_VERSION } from '../src/core/jobs';
 
 describe('opportunities ingestion', () => {
   beforeEach(async () => { await db.delete(); await db.open(); });
@@ -26,7 +27,7 @@ describe('opportunities ingestion', () => {
   it('reclassifies legacy records once so old false-remote and false-full-time labels do not persist', async () => {
     await db.jobs.put({ id: 'legacy:1', title: 'Product Designer', company: 'Studio', location: 'Austin, United States', country: 'United States', region: 'remote', workMode: 'unknown', jobType: 'full_time', track: [], tags: [], sourceId: 'legacy', sourceIds: ['legacy'], sourceName: 'Legacy', url: 'https://example.com/jobs/1', fetchedAt: Date.now(), matchScore: 0, matchReasons: [], dedupeKey: 'legacy' });
     await ensureOpportunityDefaults();
-    expect(await db.jobs.get('legacy:1')).toMatchObject({ region: 'other', jobType: 'unknown', matchingVersion: 3 });
+    expect(await db.jobs.get('legacy:1')).toMatchObject({ region: 'other', jobType: 'unknown', matchingVersion: MATCHING_VERSION });
   });
   it('adds Glassdoor, JobHunt, and Google search links to existing settings without overwriting edits', async () => {
     await ensureOpportunityDefaults();

@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Article, ArticleContent, ArticleState, BehaviorSignal, DigestSnapshot, FetchRun, Job, JobSource, JobState, OpportunitySettings, SearchIndexRecord, Settings, Source, StoredTopic, SyncOutbox, TasteSettings, DailyActivity } from './types';
+import type { Article, ArticleContent, ArticleState, BehaviorSignal, DigestSnapshot, FetchRun, Job, JobSource, JobState, OpportunitySettings, SearchIndexRecord, Settings, Source, StoredTopic, SyncOutbox, TasteSettings, DailyActivity, HuntListing, HuntSettings, HuntSourceState, HuntState } from './types';
 
 export class SignalDatabase extends Dexie {
   sources!: Table<Source, string>;
@@ -19,6 +19,10 @@ export class SignalDatabase extends Dexie {
   opportunitySettings!: Table<OpportunitySettings, string>;
   tasteSettings!: Table<TasteSettings, string>;
   activity!: Table<DailyActivity, string>;
+  huntListings!: Table<HuntListing, string>;
+  huntStates!: Table<HuntState, string>;
+  huntSources!: Table<HuntSourceState, string>;
+  huntSettings!: Table<HuntSettings, string>;
 
   constructor(name = 'signal') {
     super(name);
@@ -53,6 +57,7 @@ export class SignalDatabase extends Dexie {
     });
     this.version(11).stores({ tasteSettings: 'id' });
     this.version(12).stores({ activity: 'id' });
+    this.version(13).stores({ huntListings: 'id, sourceId, query, type, lastSeenAt, firstSeenAt', huntStates: 'candidateId, status', huntSources: 'id', huntSettings: 'id' });
   }
 }
 

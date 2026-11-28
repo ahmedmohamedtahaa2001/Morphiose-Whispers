@@ -16,7 +16,20 @@ export interface TopicMatch {
   excluded: boolean;
 }
 
+// normalizeText is pure and called for every alias/title on hot paths (tagging,
+// ranking, search). A bounded memo turns repeat work into a Map lookup.
+const NORMALIZE_CACHE_LIMIT = 20_000;
+const normalizeCache = new Map<string, string>();
 export function normalizeText(value: string): string {
+  const cached = normalizeCache.get(value);
+  if (cached !== undefined) return cached;
+  const result = normalizeTextUncached(value);
+  if (normalizeCache.size >= NORMALIZE_CACHE_LIMIT) normalizeCache.clear();
+  normalizeCache.set(value, result);
+  return result;
+}
+
+function normalizeTextUncached(value: string): string {
   const arabicDigits = (character: string): string => String.fromCharCode(character.charCodeAt(0) - 0x0660 + 0x30);
   const stem = (token: string): string => {
     if (/^[a-z]+$/i.test(token)) {

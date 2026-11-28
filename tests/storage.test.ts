@@ -65,3 +65,28 @@ describe('local storage repositories', () => {
     await migrated.delete();
   });
 });
+
+describe('curated library feed audit', () => {
+  it('seeds verified feed URLs and flags website-only entries', async () => {
+    const { ensureDefaultSources, auditedFeed } = await import('../src/features/sources/defaults');
+    const { FEED_AUDIT } = await import('../src/features/sources/feed-audit');
+    const { db } = await import('../src/infra/storage/db');
+    await db.delete(); await db.open();
+    await ensureDefaultSources();
+    const sources = await db.sources.toArray();
+    const websiteOnly = sources.filter((source) => source.noFeed);
+    const { DEFAULT_SOURCES, normalizeSourcePage } = await import('../src/features/sources/defaults');
+    // Several library URLs can normalize to the same page: count distinct pages, and 'page' sources are never website-only.
+    const firstPerPage = new Map<string, (typeof DEFAULT_SOURCES)[number]>();
+    for (const item of DEFAULT_SOURCES) if (!firstPerPage.has(normalizeSourcePage(item.url))) firstPerPage.set(normalizeSourcePage(item.url), item);
+    const nullPages = [...firstPerPage.values()].filter((item) => item.type !== 'page' && auditedFeed(item.url) === null);
+    expect(websiteOnly.length).toBe(nullPages.length);
+    const pageSource = sources.find((source) => source.displayName === 'Josh Pocock');
+    expect(pageSource).toMatchObject({ type: 'page', feedUrl: 'https://joshpocock.com/blog' });
+    expect(pageSource?.noFeed).toBeFalsy();
+    const withFeed = Object.entries(FEED_AUDIT).find(([, feed]) => feed && feed !== Object.keys(FEED_AUDIT)[0]);
+    expect(auditedFeed(withFeed![0])).toBe(withFeed![1]);
+    expect(sources.some((source) => source.feedUrl === withFeed![1])).toBe(true);
+    expect(sources.every((source) => source.noFeed ? true : !Object.prototype.hasOwnProperty.call(source, 'noFeed') || source.noFeed === false)).toBe(true);
+  });
+});

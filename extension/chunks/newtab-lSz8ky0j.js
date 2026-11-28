@@ -1,0 +1,1 @@
+import{j as e,c as t,R as r}from"./matrix-LQdiyExe.js";import{S as o}from"./SignalShell-KTwBk0CA.js";function s(){return e.jsx(o,{surface:"dashboard"})}t.createRoot(document.getElementById("app")).render(e.jsx(r.StrictMode,{children:e.jsx(s,{})}));
