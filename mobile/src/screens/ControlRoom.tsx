@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArrowLeft, BellRing, BrainCircuit, ChevronRight, Database, Globe2, Layers, Newspaper, Rss, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Upload, Download } from 'lucide-react';
+import { Archive, ArrowLeft, BookOpen, ClipboardPaste, Eye, EyeOff, BellRing, BrainCircuit, ChevronRight, Database, Globe2, Layers, Newspaper, Rss, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Upload, Download } from 'lucide-react';
 import { db } from '../../../src/infra/storage/db';
 import type { Source, StoredTopic } from '../../../src/infra/storage/types';
 import { addSource, addTopic, removeSource, updateSource } from '../../../src/infra/storage/repositories';
@@ -9,7 +9,10 @@ import { sourceHealth } from '../../../src/features/sources/diagnostics';
 import { previewSource, type SourcePreview } from '../../../src/features/ingestion/service';
 import { exportSignalData, importSignalData } from '../../../src/infra/storage/backup';
 import { exportSavedArticlesMarkdown } from '../../../src/infra/storage/markdown';
-import { clearNotionConfig, credentialWarning, getNotionConfig, saveNotionConfig } from '../../../src/integrations/notion/credentials';
+import { classifyNotionInput, clearNotionConfig, getNotionConfig, normalizeNotionId, saveNotionConfig, type NotionConfig } from '../../../src/integrations/notion/credentials';
+import { Clipboard } from '@capacitor/clipboard';
+import { createNotionApi, type NotionDatabase, type NotionPage } from '../../../src/integrations/notion/api';
+import { DEFAULT_READER_SETTINGS, getReaderSettings, saveReaderSettings, type ReaderSettings } from '../../../src/features/reader/extract';
 import { clearAiCredential, getAiCredential, saveAiCredential } from '../../../src/features/ai/credentials';
 import { testGeminiConnection, GEMINI_MODEL } from '../../../src/features/ai/gemini';
 import { Button, Chip, Field, IconButton, Segmented, Select, Status, Switch } from '../ui/kit';
@@ -18,7 +21,7 @@ import { nudgesEnabled, runNewsRefresh, setNudgesEnabled } from '../platform/bac
 import { exportTextFile, today } from '../platform/files';
 import { openExternal } from '../platform/links';
 
-export type ControlSection = 'sources' | 'following' | 'library' | 'medium' | 'topics' | 'feed' | 'nudges' | 'ai' | 'data';
+export type ControlSection = 'reader' | 'sources' | 'following' | 'library' | 'medium' | 'topics' | 'feed' | 'nudges' | 'ai' | 'data';
 
 export function ControlRoom({ section, onClose }: { section?: ControlSection; onClose: () => void }) {
   const [closing, setClosing] = useState(false);
@@ -41,8 +44,9 @@ export function ControlRoom({ section, onClose }: { section?: ControlSection; on
     <Group id="topics" open={section} icon={<Tags size={19} />} title="Topics" hint="Your frequencies"><TopicsSection /></Group>
     <Group id="feed" open={section} icon={<SlidersHorizontal size={19} />} title="Feed behavior" hint="Matching, retention, sync"><FeedSection /></Group>
     <Group id="nudges" open={section} icon={<BellRing size={19} />} title="Notifications" hint="Read-later & weekly recap"><NudgeSection /></Group>
+    <Group id="reader" open={section} icon={<BookOpen size={19} />} title="Reader" hint="Medium via Freedium"><ReaderPrefs /></Group>
     <Group id="ai" open={section} icon={<BrainCircuit size={19} />} title="AI summaries" hint="Optional · Gemini"><AiSection /></Group>
-    <Group id="data" open={section} icon={<Database size={19} />} title="Data & archive" hint="Backup, export, Notion"><DataSection /></Group>
+    <Group id="data" open={section} icon={<Database size={19} />} title="Data & archive" hint="Backup, export, Notion clipper"><DataSection /></Group>
     <p className="feed-sentinel">MORPHIOSE · Android · local-first</p>
   </div>;
 }
@@ -217,9 +221,7 @@ function AiSection() {
 }
 
 function DataSection() {
-  const [token, setToken] = useState(''); const [databaseId, setDatabaseId] = useState(''); const [connected, setConnected] = useState(false);
   const [includeCredentials, setIncludeCredentials] = useState(false);
-  useEffect(() => { void getNotionConfig().then((config) => { if (config) { setToken(config.token); setDatabaseId(config.databaseId); setConnected(true); } }); }, []);
   const share = async (name: string, content: string, type: string, message: string) => { try { const result = await exportTextFile(name, content, type); if (result !== 'cancelled') toast(message, { tone: 'ok' }); } catch (error) { toast(errorText(error, 'Export failed.'), { tone: 'error' }); } };
   async function importBackup(file?: File) { if (!file) return; try { const result = await importSignalData(JSON.parse(await file.text()) as unknown); emit('signal-sources-changed'); emit('signal-library-changed'); toast(`Imported ${result.sources} sources, ${result.topics} topics and ${result.articles} articles.`, { tone: 'ok' }); } catch (error) { toast(errorText(error, 'Backup import failed.'), { tone: 'error' }); } }
   return <>
@@ -233,10 +235,135 @@ function DataSection() {
     <label className="check-row"><input type="checkbox" checked={includeCredentials} onChange={(event) => setIncludeCredentials(event.target.checked)} />I understand a credentials backup includes my Notion token in plain text.</label>
     <Button tone="ghost" disabled={!includeCredentials} onClick={() => void exportSignalData({ includeCredentials: true }).then((backup) => share(`morphiose-credential-backup-${today()}.json`, JSON.stringify(backup, null, 2), 'application/json', 'Credential backup exported. Protect this file.'))}>Export credentials backup</Button>
 
-    <span className="eyebrow" style={{ marginTop: 10 }}>Optional Notion archive</span>
-    <p>{credentialWarning()}</p>
-    <Field label="Integration token" type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} placeholder="secret_… / ntn_…" />
-    <Field label="Reading Hub database ID" value={databaseId} onChange={(event) => setDatabaseId(event.target.value)} placeholder="32-character database ID" />
-    <div className="btn-row"><Button onClick={() => void saveNotionConfig({ token, databaseId }).then(() => { setConnected(true); toast('Notion connected on this device.', { tone: 'ok' }); }).catch((error: unknown) => toast(errorText(error, 'Could not save Notion settings.'), { tone: 'error' }))}>{connected ? 'Update connection' : 'Connect Notion'}</Button>{connected && <Button tone="ghost" onClick={() => void clearNotionConfig().then(() => { setToken(''); setDatabaseId(''); setConnected(false); toast('Notion disconnected.'); })}>Disconnect</Button>}{connected && <Chip tone="signal">Connected</Chip>}</div>
+    <NotionClipperSettings />
+  </>;
+}
+
+/**
+ * Notion web clipper: paste the integration secret → it connects by itself and lists the databases
+ * shared with the integration → Use one, or create a new clipping database inside a shared page.
+ * The secret field is a masked *text* field (not type=password) so Android keyboards allow pasting,
+ * and a Paste button reads the clipboard directly.
+ */
+function NotionClipperSettings() {
+  const [config, setConfig] = useState<NotionConfig>();
+  const [secret, setSecret] = useState('');
+  const [reveal, setReveal] = useState(false);
+  const [link, setLink] = useState('');
+  const [phase, setPhase] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle');
+  const [message, setMessage] = useState('');
+  const [workspace, setWorkspace] = useState('');
+  const [databases, setDatabases] = useState<NotionDatabase[]>([]);
+  const [pages, setPages] = useState<NotionPage[]>([]);
+  const [parent, setParent] = useState('');
+  const [newTitle, setNewTitle] = useState('MORPHIOSE Reading Hub');
+  const [creating, setCreating] = useState(false);
+  const lastTried = useRef('');
+
+  const connect = async (value = secret, preferredLink = link) => {
+    const kind = classifyNotionInput(value);
+    if (kind === 'empty') { setPhase('error'); setMessage('Paste your Notion integration secret first (it starts with ntn_).'); return; }
+    if (kind === 'database-link') { setPhase('error'); setMessage('That’s a database link, not the secret. Put the link in the field below, and paste the secret (ntn_…) here.'); return; }
+    lastTried.current = value.trim();
+    setPhase('connecting'); setMessage('Connecting to Notion…');
+    try {
+      const api = createNotionApi(value.trim());
+      const [who, found, parents] = await Promise.all([api.me(), api.searchDatabases(), api.searchPages()]);
+      setWorkspace(who.workspace ?? who.name); setPages(parents); setParent((current) => current || parents[0]?.id || '');
+      let list = found;
+      const wanted = preferredLink.trim() ? normalizeNotionId(preferredLink) : '';
+      if (wanted && !found.some((db) => db.id.replace(/-/g, '') === wanted)) {
+        try { const schema = await api.getSchema(wanted); list = [{ id: schema.id, title: schema.title }, ...found]; }
+        catch (error) { toast(errorText(error, 'Could not open that database link.'), { tone: 'error' }); }
+      }
+      setDatabases(list); setPhase('connected'); haptic.success();
+      setMessage(list.length ? `Connected · ${list.length} database${list.length === 1 ? '' : 's'} shared with this integration.` : parents.length ? 'Connected. No databases are shared yet — create one below.' : 'Connected, but nothing is shared with the integration yet. In Notion open a page → ⋯ → Connections → add your integration, then tap Refresh.');
+      const target = wanted ? list.find((db) => db.id.replace(/-/g, '') === wanted) : undefined;
+      // Keep the secret right away; the database is chosen next (or the linked one is used directly).
+      if (target) await choose(target, value.trim());
+      else if (config && config.token === value.trim()) setConfig(config);
+    } catch (error) { setPhase('error'); setMessage(errorText(error, 'Could not reach Notion.')); }
+  };
+
+  async function choose(database: NotionDatabase, token = secret.trim()) {
+    const next = { token, databaseId: database.id, databaseTitle: database.title };
+    await saveNotionConfig(next); setConfig(next); haptic.success();
+    toast(`Articles will be saved to “${database.title}”.`, { tone: 'ok' });
+  }
+  async function create() {
+    if (!parent) return;
+    setCreating(true);
+    try { const database = await createNotionApi(secret.trim()).createClipDatabase(parent, newTitle.trim() || 'MORPHIOSE Reading Hub'); setDatabases((current) => [database, ...current]); await choose(database); }
+    catch (error) { toast(errorText(error, 'Could not create the database.'), { tone: 'error' }); }
+    finally { setCreating(false); }
+  }
+  async function paste() {
+    try {
+      const { value } = await Clipboard.read();
+      const text = (value ?? '').trim();
+      if (!text) { toast('The clipboard is empty — copy the secret in Notion first.'); return; }
+      if (classifyNotionInput(text) === 'database-link') { setLink(text); toast('Database link pasted below. Now copy and paste the secret.'); return; }
+      setSecret(text); void connect(text);
+    } catch { toast('Couldn’t read the clipboard — long-press the field and choose Paste.', { tone: 'error' }); }
+  }
+  async function disconnect() {
+    await clearNotionConfig(); setConfig(undefined); setSecret(''); setDatabases([]); setPages([]); setWorkspace(''); setPhase('idle'); setMessage(''); lastTried.current = '';
+    toast('Notion disconnected from this phone.');
+  }
+
+  // Saved connection: list its databases straight away when the panel opens.
+  useEffect(() => { void getNotionConfig().then((stored) => { setConfig(stored); if (stored) { setSecret(stored.token); void connect(stored.token, ''); } }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A complete secret connects by itself (typed, pasted from the keyboard, or autofilled).
+  useEffect(() => {
+    const value = secret.trim();
+    if (classifyNotionInput(value) !== 'secret' || value === lastTried.current) return;
+    const timer = setTimeout(() => void connect(value), 500);
+    return () => clearTimeout(timer);
+  }, [secret]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const inUse = (database: NotionDatabase) => config?.databaseId.replace(/-/g, '') === database.id.replace(/-/g, '');
+  return <>
+    <span className="eyebrow" style={{ marginTop: 10 }}>Notion web clipper</span>
+    {phase === 'connected' || config
+      ? <div className={`notion-status ${phase === 'connected' ? 'is-ok' : ''}`}><span className="health ok" /><div className="grow"><strong>{phase === 'connected' ? `Connected${workspace ? ` to ${workspace}` : ''}` : 'Saved connection'}</strong><small>{config ? `Saving articles to “${config.databaseTitle ?? 'your database'}”` : 'Choose a database below'}</small></div><Button size="sm" tone="ghost" onClick={() => void disconnect()}>Disconnect</Button></div>
+      : <ol className="notion-steps">
+          <li>On notion.so/profile/integrations create an <b>Internal</b> integration and copy its <b>Internal Integration Secret</b> (ntn_…).</li>
+          <li>In Notion, open the page you want to save into → <b>⋯ → Connections → Add connection</b> → pick your integration.</li>
+          <li>Paste the secret below — MORPHIOSE connects and lists your databases. The secret stays on this phone.</li>
+        </ol>}
+    <div className="field"><span>Integration secret</span>
+      <div className="secret-row">
+        <input className={`input grow ${reveal ? '' : 'masked'}`} type="text" inputMode="text" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} value={secret} onChange={(event) => setSecret(event.target.value)} onInput={(event) => setSecret((event.target as HTMLInputElement).value)} placeholder="ntn_…" aria-label="Notion integration secret" />
+        <button type="button" className="icon-btn" aria-label={reveal ? 'Hide secret' : 'Show secret'} onClick={() => setReveal(!reveal)}>{reveal ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+        <Button size="sm" tone="glass" icon={<ClipboardPaste size={15} />} onClick={() => void paste()}>Paste</Button>
+      </div>
+    </div>
+    <Field label="Database link" hint="optional" value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://www.notion.so/…?v=…" />
+    <Button onClick={() => void connect()} disabled={phase === 'connecting'}>{phase === 'connecting' ? 'Connecting…' : phase === 'connected' ? 'Refresh databases' : 'Connect & list databases'}</Button>
+    {message && <Status text={message} tone={phase === 'error' ? 'error' : phase === 'connected' ? 'ok' : 'info'} />}
+
+    {phase === 'connected' && <>
+      {databases.length > 0 && <><span className="eyebrow">Your databases</span><ul className="list">{databases.map((database) => <li key={database.id} className="list-row"><span aria-hidden="true" style={{ fontSize: 20 }}>{database.icon ?? '🗂️'}</span><div className="grow"><strong>{database.title}</strong>{inUse(database) && <small>Articles are saved here</small>}</div>{inUse(database) ? <Chip tone="signal">In use</Chip> : <Button size="sm" tone="glass" onClick={() => void choose(database)}>Use</Button>}</li>)}</ul></>}
+      <div className="glass-card stack" style={{ padding: 14 }}>
+        <span className="eyebrow">Create a new database</span>
+        {pages.length
+          ? <><Select label="Inside page" value={parent} onChange={(event) => setParent(event.target.value)}>{pages.map((page) => <option key={page.id} value={page.id}>{page.title}</option>)}</Select>
+              <Field label="Name" value={newTitle} onChange={(event) => setNewTitle(event.target.value)} />
+              <Button tone="glass" disabled={creating || !parent} onClick={() => void create()}>{creating ? 'Creating…' : 'Create & use this database'}</Button>
+              <p style={{ fontSize: 12.5 }}>Comes with Title, URL, Tags, Type, Site, Author, Published, Saved, Summary, Status and Cover columns.</p></>
+          : <p>Share a page with your integration first (in Notion: ⋯ → Connections → Add connection), then tap Refresh databases.</p>}
+      </div>
+    </>}
+  </>;
+}
+
+/** Reader: Medium stories through Freedium (github.com/Freedium-cfd). */
+export function ReaderPrefs() {
+  const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
+  useEffect(() => { void getReaderSettings().then(setSettings); }, []);
+  const update = (patch: Partial<ReaderSettings>) => void saveReaderSettings(patch).then((next) => { setSettings(next); toast('Reader settings saved.', { tone: 'ok' }); });
+  return <>
+    <Switch checked={settings.freediumEnabled} onChange={(freediumEnabled) => update({ freediumEnabled })} label="Read Medium through Freedium" hint="Medium stories (including custom-domain publications) open in full; falls back to the original page." />
+    <div className="row"><div className="grow"><Field label="Freedium address" value={settings.freediumBase} onChange={(event) => setSettings({ ...settings, freediumBase: event.target.value })} /></div><Button size="sm" tone="glass" style={{ alignSelf: 'flex-end', minHeight: 48 }} onClick={() => update({ freediumBase: settings.freediumBase })}>Save</Button></div>
   </>;
 }

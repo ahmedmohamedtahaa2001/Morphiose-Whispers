@@ -8,6 +8,7 @@ import { capturePage, type CaptureInput } from '../features/capture';
 import { omniboxSuggestions, omniboxTarget } from '../features/omnibox';
 import { dueReminders, reminderMessage } from '../features/reminders';
 import { computeWeeklyRecap } from '../features/recap';
+import { capturePageSnapshot, openReaderWindow } from '../infra/browser/reader-window';
 
 export default defineBackground(() => {
   const NEWS_REFRESH_MS = 24 * 60 * 60 * 1000;
@@ -82,6 +83,12 @@ export default defineBackground(() => {
     try { const result = await capturePage(input); await flashBadge(result.ok); return result; }
     catch { await flashBadge(false); return { ok: false as const, message: 'Capture failed.' }; }
   };
+  /** Reader / Notion clip for a tab: use its rendered DOM when `scripting` was granted, else fetch the URL. */
+  const openFromTab = async (tab: chrome.tabs.Tab, clip: boolean) => {
+    let capture: string | undefined;
+    try { if (tab.id !== undefined && await chrome.permissions.contains({ permissions: ['scripting'] })) capture = await capturePageSnapshot(tab.id); } catch { /* restricted page */ }
+    await openReaderWindow(capture ? { capture, clip } : { url: tab.url!, title: tab.title, clip });
+  };
   const createContextMenus = () => {
     if (!chrome.contextMenus) return;
     chrome.contextMenus.removeAll(() => {
@@ -89,6 +96,9 @@ export default defineBackground(() => {
       chrome.contextMenus.create({ id: 'morphiose-save-link', title: 'Save link to MORPHIOSE', contexts: ['link'], targetUrlPatterns: ['http://*/*', 'https://*/*'] });
       chrome.contextMenus.create({ id: 'morphiose-save-selection', title: 'Save highlight to MORPHIOSE', contexts: ['selection'], documentUrlPatterns: ['http://*/*', 'https://*/*'] });
       chrome.contextMenus.create({ id: 'morphiose-search-selection', title: 'Search "%s" in MORPHIOSE', contexts: ['selection'] });
+      chrome.contextMenus.create({ id: 'morphiose-read-page', title: 'Open in MORPHIOSE reader', contexts: ['page', 'selection'], documentUrlPatterns: ['http://*/*', 'https://*/*'] });
+      chrome.contextMenus.create({ id: 'morphiose-read-link', title: 'Open link in MORPHIOSE reader', contexts: ['link'], targetUrlPatterns: ['http://*/*', 'https://*/*'] });
+      chrome.contextMenus.create({ id: 'morphiose-clip-page', title: 'Clip page to Notion', contexts: ['page', 'selection'], documentUrlPatterns: ['http://*/*', 'https://*/*'] });
     });
   };
   chrome.runtime.onInstalled.addListener(createContextMenus);
@@ -96,6 +106,8 @@ export default defineBackground(() => {
     if (info.menuItemId === 'morphiose-save-page' && tab?.url) void capture({ url: tab.url, title: tab.title, via: 'context-page' });
     if (info.menuItemId === 'morphiose-save-link' && info.linkUrl) void capture({ url: info.linkUrl, title: info.selectionText, via: 'context-link' });
     if (info.menuItemId === 'morphiose-save-selection' && tab?.url) void capture({ url: tab.url, title: tab.title, highlight: info.selectionText, via: 'context-selection' });
+    if ((info.menuItemId === 'morphiose-read-page' || info.menuItemId === 'morphiose-clip-page') && tab?.url) void openFromTab(tab, info.menuItemId === 'morphiose-clip-page');
+    if (info.menuItemId === 'morphiose-read-link' && info.linkUrl) void openReaderWindow({ url: info.linkUrl });
     if (info.menuItemId === 'morphiose-search-selection' && info.selectionText) void chrome.tabs.create({ url: omniboxTarget(info.selectionText, chrome.runtime.getURL('/newtab.html')) });
   });
   // ── Address bar: type "mo" + space to search the local library ──

@@ -42,6 +42,8 @@ Without that file, `mobile:apk` produces an unsigned release; use `mobile:apk:de
 | Product Hunting tab renderer (`chrome.scripting`) | Offscreen WebView renderer in `MorphioseNativePlugin.java`; **Verify** opens the store so you can pass bot checks once |
 | File downloads (backup, Markdown, CSV, jobs JSON) | Android share sheet (save to Files / Drive / anywhere) |
 | Chrome built-in Summarizer | Not available in Android WebView — Gemini summaries work |
+| Reader pop-up window | Reader view inside the article sheet (sanitized article HTML), Medium through Freedium |
+| Notion web clipper (Options) | Control room → Data & archive: token, database picker or “create Reading Hub”; Archive saves the full article |
 
 Limits worth knowing: Android doesn't run the app's JavaScript while it is fully closed, so feed/job refresh happens when you open the app (or pull to refresh), not at night in the background.
 

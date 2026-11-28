@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ReaderScreen } from './ReaderScreen';
 import { Archive, BookOpen, Bookmark, BookmarkCheck, Check, EyeOff, Globe2, NotebookPen, RotateCcw, Share2, Sparkles, ThumbsDown, ThumbsUp, WandSparkles } from 'lucide-react';
 import { Share } from '@capacitor/share';
 import { Capacitor } from '@capacitor/core';
@@ -16,17 +18,18 @@ import { openExternal } from '../../platform/links';
 import type { FeedModel } from './useFeed';
 
 export function ArticleSheet({ article, state, feed, onClose }: { article?: Article; state?: ArticleState; feed: FeedModel; onClose: () => void }) {
-  const [reader, setReader] = useState<{ text: string; minutes: number }>();
+  const [reader, setReader] = useState<{ text: string; minutes: number; html?: string; via?: 'original' | 'freedium' }>();
   const [summary, setSummary] = useState('');
   const [busy, setBusy] = useState<'' | 'reader' | 'ai' | 'notion'>('');
   const [note, setNote] = useState('');
   const [editing, setEditing] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
 
   useEffect(() => {
-    setSummary(''); setEditing(false); setNote(state?.note ?? ''); setReader(undefined);
+    setSummary(''); setEditing(false); setNote(state?.note ?? ''); setReader(undefined); setReaderOpen(false);
     if (!article) return;
     // Reader text extracted earlier stays on the device; show it straight away.
-    void db.articleContent.get(article.id).then((content) => { if (content) setReader({ text: content.text, minutes: content.readingMinutes }); });
+    void db.articleContent.get(article.id).then((content) => { if (content) setReader({ text: content.text, minutes: content.readingMinutes, html: content.html, via: content.via }); });
   }, [article?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!article) return <Sheet open={false} onClose={onClose} title="">{null}</Sheet>;
@@ -38,12 +41,6 @@ export function ArticleSheet({ article, state, feed, onClose }: { article?: Arti
   const coveredBy = article.clusterId ? [...new Set(feed.articles.filter((other) => other.clusterId === article.clusterId && other.id !== article.id).map((other) => feed.sourceNames[other.sourceIds[0] ?? ''] ?? 'Another source'))] : [];
   const sourceName = feed.sourceNames[article.sourceIds[0] ?? ''] ?? (article.sourceIds[0] === 'manual' ? 'Captured by you' : 'Source');
 
-  async function openReader() {
-    setBusy('reader');
-    try { const content = await extractAndStoreArticleContent(article!.id, article!.canonicalUrl); setReader({ text: content.text, minutes: content.readingMinutes }); haptic.success(); }
-    catch (error) { toast(errorText(error, 'Reader mode failed.'), { tone: 'error' }); }
-    finally { setBusy(''); }
-  }
   async function summarize() {
     setBusy('ai');
     try {
@@ -57,6 +54,8 @@ export function ArticleSheet({ article, state, feed, onClose }: { article?: Arti
     setBusy('notion');
     try {
       if (!(await getNotionConfig())) { toast('Connect Notion in the control room first.', { action: { label: 'Connect', run: () => emit('morphiose-navigate', 'control:data') } }); return; }
+      // Archive with the full article: extract it first if the reader hasn't yet (best effort).
+      if (!(await db.articleContent.get(article!.id))?.html) await extractAndStoreArticleContent(article!.id, article!.canonicalUrl).catch(() => undefined);
       await enqueueNotionSave(article!.id);
       await feed.changeState(article!.id, { notionSyncState: 'pending', saved: true });
       const result = await chrome.runtime.sendMessage({ type: 'sync-notion' }) as { ok?: boolean } | undefined;
@@ -75,7 +74,7 @@ export function ArticleSheet({ article, state, feed, onClose }: { article?: Arti
   }
   const like = (kind: 'more_like_this' | 'less_like_this') => { void recordBehaviorSignal(article.id, kind); haptic.success(); toast(kind === 'more_like_this' ? 'Tuning toward this. Related signals are on top.' : 'Got it — fewer like this.'); onClose(); emit('morphiose-feed-top'); };
 
-  return <Sheet open onClose={onClose} tall eyebrow={`${sourceName} · ${relativeTime(article.publishedAt ?? article.fetchedAt)}`} title={article.title}
+  return <><Sheet open onClose={onClose} tall eyebrow={`${sourceName} · ${relativeTime(article.publishedAt ?? article.fetchedAt)}`} title={article.title}
     footer={<><Button tone="glass" icon={saved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />} onClick={() => void feed.changeState(article.id, { saved: !saved })}>{saved ? 'Saved' : 'Save'}</Button><Button icon={<Globe2 size={16} />} onClick={() => { void recordBehaviorSignal(article.id, 'opened'); void openExternal(article.canonicalUrl); }}>Open source</Button></>}>
     {imageUrl && <div className="sheet-hero-media"><img src={imageUrl} alt="" referrerPolicy="no-referrer" /></div>}
     <div className="article-meta"><span className="source">{hostOf(article.canonicalUrl)}</span>{reader && <><span className="dot" /><span>{reader.minutes} min read</span></>}</div>
@@ -83,7 +82,7 @@ export function ArticleSheet({ article, state, feed, onClose }: { article?: Arti
 
     <div className="action-grid">
       <button type="button" className={`action-tile ${read ? 'is-on' : ''}`} onClick={() => { haptic.tap(); void feed.changeState(article.id, { state: read ? 'unread' : 'read' }); }}><Check size={20} />{read ? 'Read' : 'Mark read'}</button>
-      <button type="button" className="action-tile" onClick={() => void openReader()} disabled={busy === 'reader'}><BookOpen size={20} className={busy === 'reader' ? 'spin' : ''} />{reader ? 'Re-extract' : 'Reader'}</button>
+      <button type="button" className="action-tile" onClick={() => { haptic.tap(); setReaderOpen(true); }}><BookOpen size={20} />{reader ? `Read · ${reader.minutes} min` : 'Reader'}</button>
       <button type="button" className="action-tile" onClick={() => void summarize()} disabled={busy === 'ai'}><WandSparkles size={20} className={busy === 'ai' ? 'spin' : ''} />AI summary</button>
       <button type="button" className="action-tile" onClick={() => void share()}><Share2 size={20} />Share</button>
       <button type="button" className="action-tile" onClick={() => like('more_like_this')}><ThumbsUp size={20} />More like</button>
@@ -107,8 +106,8 @@ export function ArticleSheet({ article, state, feed, onClose }: { article?: Arti
     </div>}
     {coveredBy.length > 0 && <p className="muted" style={{ fontSize: 13 }}>Also covered by: {coveredBy.join(', ')}</p>}
 
-    {reader && <section className="reader"><span className="eyebrow"><BookOpen size={12} /> Reader mode · {reader.minutes} min</span><p className="reader-text" dir="auto" style={{ marginTop: 10 }}>{reader.text}</p></section>}
-
     <Button tone="danger" icon={<EyeOff size={16} />} onClick={() => { onClose(); void feed.changeState(article.id, { state: 'hidden' }).then(() => toast('Hidden from your feed.', { action: { label: 'Undo', run: () => void feed.undoHide() } })); }}>Hide this signal</Button>
-  </Sheet>;
+  </Sheet>
+  {readerOpen && createPortal(<ReaderScreen article={article} sourceName={sourceName} onClose={() => { setReaderOpen(false); void db.articleContent.get(article.id).then((content) => { if (content) setReader({ text: content.text, minutes: content.readingMinutes, html: content.html, via: content.via }); }); }} onArchive={() => void archive()} />, document.body)}
+  </>;
 }

@@ -10,6 +10,7 @@ MORPHIOSE follows the sources you choose, ranks what's new with a taste model th
   <img src="docs/screenshots/mobile-pulse.png" width="200" alt="Pulse screen with the weekly recap chart and streak">
   <img src="docs/screenshots/mobile-jobs.png" width="200" alt="Jobs screen with match scores and eligibility">
 </p>
+<p align="center"><img src="docs/screenshots/extension-reader.png" width="640" alt="Chrome extension reader window with Save to Notion"></p>
 
 ## Download and install
 
@@ -17,15 +18,15 @@ Both installers live in the [`releases/`](releases) folder of this repository.
 
 ### Android app (APK)
 
-1. On your phone, open **[`releases/MORPHIOSE-1.0.0.apk`](https://github.com/ahmedmohamedtahaa2001/Morphiose-Whispers/raw/main/releases/MORPHIOSE-1.0.0.apk)** and download it.
+1. On your phone, open **[`releases/MORPHIOSE-1.1.0.apk`](https://github.com/ahmedmohamedtahaa2001/Morphiose-Whispers/raw/main/releases/MORPHIOSE-1.1.0.apk)** and download it.
 2. Open the downloaded file. If Android asks, allow your browser or Files app to **install unknown apps**.
 3. Tap **Install**, then open **MORPHIOSE**.
 
-Requires Android 7.0 or newer. To install from a computer instead: `adb install releases/MORPHIOSE-1.0.0.apk`.
+Requires Android 7.0 or newer. To install from a computer instead: `adb install releases/MORPHIOSE-1.1.0.apk`.
 
 ### Chrome extension
 
-1. Download **[`releases/morphiose-extension-v1.0.0.zip`](https://github.com/ahmedmohamedtahaa2001/Morphiose-Whispers/raw/main/releases/morphiose-extension-v1.0.0.zip)** and unzip it (or clone the repo and use the ready-built [`extension/`](extension) folder).
+1. Download **[`releases/morphiose-extension-v1.1.0.zip`](https://github.com/ahmedmohamedtahaa2001/Morphiose-Whispers/raw/main/releases/morphiose-extension-v1.1.0.zip)** and unzip it (or clone the repo and use the ready-built [`extension/`](extension) folder).
 2. Open `chrome://extensions` and switch on **Developer mode** (top right).
 3. Click **Load unpacked** and select the unzipped folder.
 4. Open a new tab — that's your dashboard. Settings live under the extension's **Options**.
@@ -38,6 +39,11 @@ Works in Chrome, Edge, Brave and other Chromium browsers.
 2. Pull down on the Feed (or press **Resync news** in the extension) to fetch. A source's first sync looks back 14 days, so even weekly newsletters show up immediately.
 3. Optional: **Topics → Add the 7 digest topics** to tag and filter the feed by area, and **Pulse → Nudges** for a daily read-later reminder and a Monday recap.
 4. Save anything from any app with **Share → MORPHIOSE** (Android) or the toolbar popup / right-click menu (Chrome).
+5. Notion (no password — an *integration secret*):
+   1. At [notion.so/profile/integrations](https://www.notion.so/profile/integrations) create an **Internal** integration and copy its **Internal Integration Secret** (`ntn_…`).
+   2. In Notion, open the page or database clips should go to → **⋯ → Connections → Add connection** → your integration.
+   3. In **Options → Notion web clipper** (Chrome) or **Control room → Data & archive** (Android) paste the secret (or press **Paste**). MORPHIOSE connects by itself, shows *Connected to &lt;workspace&gt;* and lists the databases shared with the integration.
+   4. Press **Use** on one, or **Create & use this database** inside a shared page. Optionally paste a database link to select that database directly. The secret stays on your device; **Disconnect** removes it.
 
 > **Android tip:** with Battery Saver on, Android cuts network access for apps that are not on screen. Keep MORPHIOSE open during a big first sync, or set it to *Unrestricted* in **Settings → Apps → MORPHIOSE → Battery**. Sources interrupted that way are retried automatically the next time you open the app.
 
@@ -60,7 +66,10 @@ The full list, with the reasoning behind it, is in [`docs/ecommerce_marketing_re
 ## Features
 
 - **Feed** — local ranking with a taste model (opens, reads, saves, hides; older behavior fades), diversification, duplicate clustering across sources, search, topic/tag/website/time filters, *more / less like this*, swipe to save or hide.
-- **Reader & AI** — reader mode pulls the full article text; optional Gemini summaries run only when you tap them, with your own API key stored on the device.
+- **Reader mode** — opens articles in a clean pop-up window (Chrome) or inside the article sheet (Android) with headings, images, links and code intact, adjustable text size, dark/sepia/light themes, and auto-“read” when you reach the end. Article HTML is sanitized before display.
+- **Medium via Freedium** — Medium stories (medium.com, its subdomains and custom-domain publications) are read in full through [Freedium](https://github.com/Freedium-cfd), falling back to the original page; switch it off or change the Freedium address in settings.
+- **Notion web clipper** — save any article to Notion with its full text as Notion blocks (headings, lists, quotes, code, images, links), plus your note, highlight, tags and cover. Pick or create the database from inside the app; properties are matched to your database’s own columns. Clip from the reader, the toolbar popup (uses the page as you see it, including logged-in pages), the right-click menu, or the Archive button.
+- **AI summaries** — optional Gemini summaries run only when you tap them, with your own API key stored on the device.
 - **Pulse** — weekly recap, reading streak, read-later queue with snooze, daily digest, and an editable view of what the taste model learned (pin, mute, reset).
 - **Jobs (Opportunities)** — remote and freelance boards matched to Shopify, media buying, AI-builder and dev tracks, with eligibility checks ("open worldwide" vs. "US only"), scam flags, a status pipeline, notes, follow-ups, quick searches, communities and reusable proposal snippets.
 - **Product Hunting** — scans Chinese wholesale stores, groups the same product across stores and languages, and scores it transparently (demand, margin after shipping and ads, MOQ, momentum, competition, risks). On Android, JS-only stores render in a hidden in-app browser; *Verify* lets you pass a store's bot check once.
@@ -69,7 +78,7 @@ The full list, with the reasoning behind it, is in [`docs/ecommerce_marketing_re
 
 ## Privacy
 
-Everything — library, reading history, notes, learned interests and credentials — is stored locally (IndexedDB / Android app storage). Network requests go only to the sources you enable, plus Gemini or Notion if you connect them. Exports are files you choose to share.
+Everything — library, reading history, notes, learned interests and credentials — is stored locally (IndexedDB / Android app storage). Network requests go only to the sources you enable, plus Gemini, Notion or Freedium when you use them. In Chrome each of those is an optional permission requested at the moment you first need it. Exports are files you choose to share.
 
 ## Build from source
 

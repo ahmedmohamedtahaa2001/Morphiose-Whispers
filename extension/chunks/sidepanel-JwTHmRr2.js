@@ -1,0 +1,1 @@
+import{j as e,c as t,R as r}from"./reader-window-BL4fQCK4.js";import{S as o}from"./SignalShell-7K-ht5KP.js";import"./matrix-CXxuBpho.js";import"./NotionClipper-B6wS_4R3.js";function s(){return e.jsx(o,{surface:"sidepanel"})}t.createRoot(document.getElementById("app")).render(e.jsx(r.StrictMode,{children:e.jsx(s,{})}));

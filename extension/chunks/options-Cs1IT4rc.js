@@ -1,0 +1,1 @@
+import{j as t,c as e,R as r}from"./reader-window-BL4fQCK4.js";import{S as o}from"./SignalShell-7K-ht5KP.js";import"./matrix-CXxuBpho.js";import"./NotionClipper-B6wS_4R3.js";function s(){return t.jsx(o,{surface:"options"})}e.createRoot(document.getElementById("app")).render(t.jsx(r.StrictMode,{children:t.jsx(s,{})}));

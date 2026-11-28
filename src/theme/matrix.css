@@ -412,3 +412,30 @@
 @media (max-width: 1100px) { .hunt-setup { grid-template-columns: 1fr; } .hunt-factor { grid-template-columns: 120px 100px minmax(0, 1fr); } }
 @media (max-width: 760px) { .hunt-card { grid-template-columns: 64px minmax(0, 1fr); } .hunt-card-media { width: 64px; height: 64px; } .hunt-card-side { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; } .hunt-factor { grid-template-columns: minmax(0, 1fr); gap: 4px; } .hunt-factor-detail { white-space: normal; } .hunt-detail { min-width: 0; } .hunt-listings { display: block; overflow-x: auto; } .hunt-query-row input { width: 84px; } }
 @media (prefers-reduced-motion: reduce) { .hunt-progress-bar span { transition: none; } }
+
+/* Notion web clipper settings */
+.notion-db-list { display: grid; gap: 6px; margin: 12px 0; }
+.notion-db { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-raised); color: var(--off-white); text-align: left; }
+.notion-db strong { flex: 1; font-weight: 600; }
+.notion-db small { color: var(--muted); }
+.notion-db.is-active { border-color: var(--matrix-green); color: var(--matrix-green); }
+.notion-create, .notion-manual { margin-top: 10px; display: grid; gap: 8px; }
+.notion-create label { display: grid; gap: 6px; }
+.notion-manual summary { cursor: pointer; color: var(--muted); }
+.notion-manual input { flex: 1; min-width: 240px; }
+.action-status.is-error { color: var(--danger); }
+
+.notion-status { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin: 8px 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-raised); }
+.notion-status.is-ok { border-color: var(--line-bright); }
+.notion-status > div { flex: 1; display: grid; gap: 2px; }
+.notion-status small, .notion-create small, .notion-db small { color: var(--muted); font-weight: 400; }
+.notion-steps { margin: 6px 0 12px; padding-left: 1.2em; display: grid; gap: 6px; color: var(--muted); line-height: 1.5; }
+.notion-steps b { color: var(--off-white); }
+.notion-steps a { color: var(--matrix-green); }
+.notion-secret-row { display: flex; align-items: center; gap: 8px; }
+.notion-secret-row input { flex: 1; min-width: 0; }
+.notion-in-use { display: inline-flex; align-items: center; gap: 5px; color: var(--matrix-green); font-size: 13px; font-weight: 600; }
+.notion-create { margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line-bright); display: grid; gap: 10px; }
+.notion-create label { display: grid; gap: 6px; }
+.notion-create input, .notion-create select { width: 100%; min-height: 39px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--off-white); background: #080d0a; font: inherit; font-size: 13px; }
+.notion-create input:focus, .notion-create select:focus { outline: none; border-color: var(--matrix-green); }

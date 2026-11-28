@@ -6,7 +6,7 @@ export default defineConfig({
   manifest: {
     name: 'MORPHIOSE',
     description: 'A private, local-first matrix intelligence reader.',
-    version: '1.0.0',
+    version: '1.1.0',
     permissions: ['alarms', 'storage', 'unlimitedStorage', 'activeTab', 'contextMenus', 'notifications'],
     omnibox: { keyword: 'mo' },
     icons: { 16: 'icon/16.png', 32: 'icon/32.png', 48: 'icon/48.png', 128: 'icon/128.png' },

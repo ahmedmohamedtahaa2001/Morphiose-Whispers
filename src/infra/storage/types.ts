@@ -73,7 +73,7 @@ export type BehaviorSignal = { id: string; articleId: string; kind: BehaviorSign
 export type TasteSettings = { id: 'taste'; enabled: boolean; pinned: string[]; muted: string[]; /** Signals older than this are ignored after a reset. */ resetAt?: number };
 /** One row per local calendar day, incremented by behavior signals. Powers the weekly recap and streak. */
 export type DailyActivity = { id: string; opened: number; read: number; saved: number; hidden: number };
-export type ArticleContent = { articleId: string; url: string; title: string; text: string; readingMinutes: number; extractedAt: number };
+export type ArticleContent = { articleId: string; url: string; title: string; text: string; readingMinutes: number; extractedAt: number; /** Sanitized article HTML (reader view, Notion clipping). */ html?: string; byline?: string; siteName?: string; excerpt?: string; /** Where the text came from: the page itself or Freedium (Medium). */ via?: 'original' | 'freedium'; readUrl?: string };
 
 export type OpportunityRegion = 'egypt' | 'mena' | 'remote' | 'other';
 export type OpportunityTrack = 'shopify' | 'media_buying' | 'vibe_coding' | 'other_dev';
