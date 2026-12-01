@@ -7,6 +7,7 @@ import { db } from '../../../src/infra/storage/db';
 import type { CommunityLink, Job, JobSource, JobState, OpportunityJobType, OpportunitySettings, OpportunityTrack, QuickSearchLink } from '../../../src/infra/storage/types';
 import { addManualJobFeed, ensureOpportunityDefaults, recommendedSources } from '../../../src/features/opportunities/service';
 import { defaultOpportunitySettings } from '../../../src/features/opportunities/defaults';
+import { autoFollowUpAt, followUpStatus, PIPELINE_STATUSES } from '../../../src/features/opportunities/pipeline';
 import { validateSourceUrl } from '../../../src/core/source-url';
 import { createNotionClient } from '../../../src/integrations/notion/client';
 import { getNotionConfig } from '../../../src/integrations/notion/credentials';
@@ -23,8 +24,7 @@ const TRACKS: Array<{ id: OpportunityTrack; label: string }> = [{ id: 'shopify',
 const JOB_TYPES: Array<{ id: OpportunityJobType | 'all'; label: string }> = [{ id: 'all', label: 'All' }, { id: 'freelance', label: 'Freelance' }, { id: 'contract', label: 'Contract' }, { id: 'full_time', label: 'Full-time' }, { id: 'part_time', label: 'Part-time' }];
 const STATUSES: JobState['status'][] = ['new', 'saved', 'applied', 'interview', 'offer', 'rejected', 'ignored'];
 type View = 'matches' | 'pipeline' | 'sources' | 'search' | 'toolkit';
-const PIPELINE: JobState['status'][] = ['interview', 'offer', 'applied', 'saved'];
-const FOLLOW_UP_DAYS = 7;
+const PIPELINE = PIPELINE_STATUSES;
 const byId = <T extends { id: string }>(items: T[], id: string, patch: Partial<T>) => items.map((item) => item.id === id ? { ...item, ...patch } : item);
 const safeUrl = (value: string) => { try { return /^https?:$/.test(new URL(value).protocol); } catch { return false; } };
 const renderSearchLink = (link: QuickSearchLink) => link.template.replaceAll('{query}', encodeURIComponent(buildOpportunitySearchQuery(link.track, link.region))).replaceAll('{location}', encodeURIComponent(link.region === 'egypt' ? 'Egypt' : link.region === 'mena' ? 'Middle East' : 'Remote'));
@@ -87,8 +87,7 @@ export function JobsScreen({ active }: { active: boolean }) {
   async function setJobStatus(jobId: string, patch: Partial<JobState>) {
     const previous = (await db.jobStates.get(jobId)) ?? states[jobId];
     // Applying starts the clock: a follow-up a week later is the usual nudge, unless one is already set.
-    const autoFollowUp = patch.status === 'applied' && previous?.status !== 'applied' && !previous?.followUpAt && patch.followUpAt === undefined;
-    const followUpAt = autoFollowUp ? (() => { const date = new Date(Date.now() + FOLLOW_UP_DAYS * 86_400_000); date.setHours(10, 0, 0, 0); return date.getTime(); })() : undefined;
+    const followUpAt = autoFollowUpAt(previous, patch);
     const next = { ...(previous ?? { jobId, status: 'new' as const, updatedAt: Date.now() }), ...patch, ...(followUpAt ? { followUpAt } : {}), updatedAt: Date.now() };
     await db.jobStates.put(next);
     setStates((current) => ({ ...current, [jobId]: next }));
@@ -232,18 +231,6 @@ function JobFilters({ open, onClose, settings, save, count }: { open: boolean; o
       {settings.ignoredCompanies.map((value) => <Chip key={`c${value}`} onClick={() => void save({ ignoredCompanies: settings.ignoredCompanies.filter((item) => item !== value) })}>Company: {value} <X size={11} /></Chip>)}
     </div>
   </Sheet>;
-}
-
-/** When a follow-up is due, in words, and how urgent it is. */
-export function followUpStatus(followUpAt: number | undefined, now = Date.now()): { label: string; tone: 'overdue' | 'today' | 'soon' | 'later' } | undefined {
-  if (!followUpAt) return undefined;
-  const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0);
-  const dueDay = new Date(followUpAt); dueDay.setHours(0, 0, 0, 0);
-  const days = Math.round((dueDay.getTime() - startOfToday.getTime()) / 86_400_000);
-  if (days < 0) return { label: `Follow up · ${-days}d overdue`, tone: 'overdue' };
-  if (days === 0) return { label: 'Follow up today', tone: 'today' };
-  if (days === 1) return { label: 'Follow up tomorrow', tone: 'soon' };
-  return { label: `Follow up in ${days}d`, tone: days <= 3 ? 'soon' : 'later' };
 }
 
 function PipelinePanel({ jobs, states, onOpen, onBrowse }: { jobs: RankedJob[]; states: Record<string, JobState>; onOpen: (id: string) => void; onBrowse: () => void }) {

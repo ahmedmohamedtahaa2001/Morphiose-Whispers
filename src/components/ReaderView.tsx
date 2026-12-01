@@ -4,7 +4,7 @@ import { db } from '../infra/storage/db';
 import type { Article, ArticleState } from '../infra/storage/types';
 import { updateArticleState } from '../infra/storage/repositories';
 import { extractAndStoreArticleContent, extractReadableContent, FREEDIUM_BASES, getReaderSettings, isMediumUrl, looksLikeMediumPage, readArticle, type ReadableArticle } from '../features/reader/extract';
-import { recordBehaviorSignal } from '../features/ranking/adaptive';
+import { recordBehaviorSignal, recordDwell } from '../features/ranking/adaptive';
 import { capturePage } from '../features/capture';
 import { takeSnapshot } from '../infra/browser/reader-window';
 import { NotionClipPanel } from './NotionClipper';
@@ -75,6 +75,18 @@ export function ReaderView() {
   }, [id, captureKey, url]);
 
   useEffect(() => { void load(); if (id) void recordBehaviorSignal(id, 'opened'); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Reading time strengthens the "opened" signal (same dwell rule as the Android reader). Recorded when the
+  // window is hidden or closed; only ever raises the stored bucket, so repeated flushes are harmless.
+  useEffect(() => {
+    if (!id) return;
+    let activeMs = 0;
+    let since = document.visibilityState === 'visible' ? Date.now() : 0;
+    const flush = () => { if (since) { activeMs += Date.now() - since; since = 0; } void recordDwell(id, activeMs / 1000); };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); else since = Date.now(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    return () => { document.removeEventListener('visibilitychange', onVisibility); window.removeEventListener('pagehide', flush); flush(); };
+  }, [id]);
   useEffect(() => { if (content?.title) document.title = `${content.title} · MORPHIOSE Reader`; }, [content?.title]);
 
   // Reaching the end of the article counts as reading it.

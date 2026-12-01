@@ -9,9 +9,10 @@ import { omniboxSuggestions, omniboxTarget } from '../features/omnibox';
 import { dueReminders, reminderMessage } from '../features/reminders';
 import { computeWeeklyRecap } from '../features/recap';
 import { capturePageSnapshot, openReaderWindow } from '../infra/browser/reader-window';
+import { getSyncHours, SYNC_KEY } from '../features/sync-settings';
+import { dueFollowUps } from '../features/opportunities/pipeline';
 
 export default defineBackground(() => {
-  const NEWS_REFRESH_MS = 24 * 60 * 60 * 1000;
   let newsRefreshInFlight: Promise<{ ok: boolean; skipped?: boolean; nextSyncAt?: number }> | undefined;
   const runRefresh = (force = false): Promise<{ ok: boolean; skipped?: boolean; nextSyncAt?: number }> => {
     if (newsRefreshInFlight) return newsRefreshInFlight;
@@ -20,7 +21,11 @@ export default defineBackground(() => {
       const stored = await chrome.storage.local.get('newsLastSyncAt');
       const lastSyncAt = typeof stored.newsLastSyncAt === 'number' ? stored.newsLastSyncAt : settings?.newsLastSyncAt;
       const now = Date.now();
-      if (!force && lastSyncAt && now - lastSyncAt < NEWS_REFRESH_MS) return { ok: true, skipped: true, nextSyncAt: lastSyncAt + NEWS_REFRESH_MS };
+      // Same Auto-sync setting as the Android app (default hourly; each sync only checks sources that are due).
+      const hours = await getSyncHours();
+      if (!force && hours === 0) return { ok: true, skipped: true };
+      const every = Math.max(1, hours) * 60 * 60 * 1000;
+      if (!force && lastSyncAt && now - lastSyncAt < every - 60_000) return { ok: true, skipped: true, nextSyncAt: lastSyncAt + every };
       // Write the attempt marker before work begins so a suspended/restarted
       // MV3 worker cannot repeat the same feed scan on its next wake-up.
       await chrome.storage.local.set({ newsLastSyncAt: now });
@@ -35,9 +40,13 @@ export default defineBackground(() => {
     return newsRefreshInFlight;
   };
   const scheduleNewsRefresh = async (reset = false) => {
+    const hours = await getSyncHours();
     const existing = await chrome.alarms.get('signal-refresh-daily');
-    if (reset || !existing) await chrome.alarms.create('signal-refresh-daily', { delayInMinutes: 1440, periodInMinutes: 1440 });
+    if (hours === 0) { if (existing) await chrome.alarms.clear('signal-refresh-daily'); return; }
+    const minutes = hours * 60;
+    if (reset || !existing || existing.periodInMinutes !== minutes) await chrome.alarms.create('signal-refresh-daily', { delayInMinutes: minutes, periodInMinutes: minutes });
   };
+  chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && SYNC_KEY in changes) void scheduleNewsRefresh(true); });
   // Keep an existing schedule: re-creating it on every browser start meant a full jobs refresh (network + scoring
   // thousands of listings) one minute after each launch. catchUpOpportunities still covers a missed day.
   const scheduleOpportunityRefresh = async () => { if (!(await chrome.alarms.get('morphiose-opportunities-daily'))) await chrome.alarms.create('morphiose-opportunities-daily', { delayInMinutes: 1, periodInMinutes: 1440 }); };
@@ -137,6 +146,16 @@ export default defineBackground(() => {
       if (recap.totals.opened + recap.totals.read + recap.totals.saved > 0) notify('morphiose-recap', 'Your week in MORPHIOSE', recap.headline);
       await chrome.storage.local.set({ lastRecapAt: now });
     }
+    // Job follow-ups that came due (each due date announced once).
+    const { followUpsAnnounced } = await chrome.storage.local.get('followUpsAnnounced');
+    const announced = (followUpsAnnounced ?? {}) as Record<string, number>;
+    const dueJobs = dueFollowUps(await db.jobStates.toArray(), announced, now);
+    if (dueJobs.length) {
+      const job = await db.jobs.get(dueJobs[0]!.jobId);
+      notify('morphiose-followups', dueJobs.length > 1 ? `${dueJobs.length} follow-ups due` : 'Time to follow up', job ? `${job.company} — ${job.title}${dueJobs.length > 1 ? ` and ${dueJobs.length - 1} more` : ''}` : 'An application is waiting on your follow-up.');
+      dueJobs.forEach((state) => { announced[state.jobId] = state.followUpAt!; });
+      await chrome.storage.local.set({ followUpsAnnounced: announced });
+    }
   };
   const scheduleNudges = async () => { if (!(await chrome.alarms.get('morphiose-nudges'))) await chrome.alarms.create('morphiose-nudges', { delayInMinutes: 5, periodInMinutes: 180 }); };
   chrome.runtime.onInstalled.addListener(() => { void scheduleNudges(); });
@@ -145,6 +164,7 @@ export default defineBackground(() => {
   chrome.notifications?.onClicked.addListener((id) => {
     if (id === 'morphiose-reminders') void chrome.tabs.create({ url: chrome.runtime.getURL('/newtab.html?filter=saved') });
     if (id === 'morphiose-recap') void chrome.tabs.create({ url: chrome.runtime.getURL('/newtab.html') });
+    if (id === 'morphiose-followups') void chrome.tabs.create({ url: chrome.runtime.getURL('/newtab.html?workspace=opportunities') });
     chrome.notifications.clear(id);
   });
   chrome.commands.onCommand.addListener((command: string) => {

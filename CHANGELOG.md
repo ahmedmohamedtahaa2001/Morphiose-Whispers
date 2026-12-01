@@ -24,6 +24,13 @@
 - Android: Auto-sync setting (every 1 / 3 / 6 hours, or manual only); automatic syncs pause below 20% battery when not charging.
 - Opportunities show "Posted 25 min ago / 2 hours ago / yesterday" (day precision for date-only listings, "Found …" for undated ones); listings under 6 hours old are highlighted.
 
+**Extension parity with the Android app**
+- Feed: trending in your sources, "synced … ago", new-since-last-visit (NEW badge + count), mark all read with undo, read/opened articles sink in For you (snapshot taken on load and after syncs, so cards never jump).
+- Reader window records reading time as a taste signal.
+- Opportunities: Pipeline panel (follow-ups due/overdue, by stage), automatic follow-up a week after "applied", learning from opened details and click-throughs, fresh listings highlighted.
+- Background: Auto-sync setting shared with the app (every 1 / 3 / 6 hours or manual; default hourly, previously daily) and desktop notifications for due follow-ups (each announced once).
+- Shared modules: `features/sync-settings.ts`, `features/opportunities/pipeline.ts`.
+
 **Android app**
 - Fixed: the reader closed by itself 2–3 s after opening (a background sync reloaded the list and the open article left it).
 - Offline reading: download articles with images (parallel, retried, resized to phone size, trackers skipped), Offline tab with storage use, refresh/remove per article, clear read, remove all, auto-download saved on Wi-Fi, 300 MB cap that only evicts read copies; resume where you left off and "min left" in the reader.

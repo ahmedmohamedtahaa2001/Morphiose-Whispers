@@ -26,13 +26,8 @@ const DAY = 86_400_000;
  * timer while the app is open. Paused on low battery. Each sync only checks sources that are due
  * (adaptive per-source schedules, see ingestion/service nextFetchDelay); pull-to-refresh checks all.
  */
-const SYNC_KEY = 'newsSyncHours';
-export const SYNC_CHOICES = [1, 3, 6, 0] as const;
-export async function getSyncHours(): Promise<number> {
-  const stored = (await chrome.storage.local.get(SYNC_KEY))[SYNC_KEY];
-  return typeof stored === 'number' && (SYNC_CHOICES as readonly number[]).includes(stored) ? stored : 1;
-}
-export async function setSyncHours(hours: number): Promise<void> { await chrome.storage.local.set({ [SYNC_KEY]: hours }); }
+export { getSyncHours, setSyncHours, SYNC_CHOICES } from '../../../src/features/sync-settings';
+import { getSyncHours } from '../../../src/features/sync-settings';
 
 /** Below 20% and not charging, automatic work waits (manual resync still runs). */
 async function lowBattery(): Promise<boolean> {
