@@ -16,6 +16,8 @@ export type Source = {
   createdAt: number;
   lastFetchedAt?: number;
   lastSuccessAt?: number;
+  /** Adaptive polling: automatic syncs skip the source until then (manual resync ignores it). */
+  nextFetchAt?: number;
   lastError?: string;
   etag?: string;
   lastModified?: string;
@@ -32,11 +34,15 @@ export type Article = {
   /** Publisher-provided categories. These are display/filter tags, not user topics. */
   tags?: string[];
   publishedAt?: number;
+  /** When the article was first seen (kept across re-syncs, so "new since your last visit" stays truthful). */
   fetchedAt: number;
   sourceIds: string[];
   matchedTopicIds: string[];
   matchedReasons: string[];
+  /** Base rank from ingestion. Its recency part is only valid at `scoredAt`; rank with `liveArticleScore`. */
   score: number;
+  /** When `score` was computed (absent on older records, where it equals `fetchedAt`). */
+  scoredAt?: number;
   clusterId?: string;
   isClusterPrimary?: boolean;
 };
@@ -75,6 +81,9 @@ export type TasteSettings = { id: 'taste'; enabled: boolean; pinned: string[]; m
 export type DailyActivity = { id: string; opened: number; read: number; saved: number; hidden: number };
 export type ArticleContent = { articleId: string; url: string; title: string; text: string; readingMinutes: number; extractedAt: number; /** Sanitized article HTML (reader view, Notion clipping). */ html?: string; byline?: string; siteName?: string; excerpt?: string; /** Where the text came from: the page itself or Freedium (Medium). */ via?: 'original' | 'freedium'; readUrl?: string };
 
+/** Lightweight index row for an article downloaded for offline reading (the heavy copy lives in articleContent). */
+export type OfflineMeta = { articleId: string; offlineAt: number; bytes: number; readingMinutes: number; images?: { kept: number; total: number }; /** Small (≈200px) data-URL thumbnail. */ thumb?: string };
+
 export type OpportunityRegion = 'egypt' | 'mena' | 'remote' | 'other';
 export type OpportunityTrack = 'shopify' | 'media_buying' | 'vibe_coding' | 'other_dev';
 export type OpportunityJobType = 'freelance' | 'contract' | 'full_time' | 'part_time' | 'unknown';
@@ -99,7 +108,11 @@ export type Job = {
   /** Uncapped fit used for ordering (matchScore is the 0–100 display value). */
   fitRaw?: number;
 };
-export type JobState = { jobId: string; status: 'new' | 'saved' | 'applied' | 'interview' | 'offer' | 'rejected' | 'ignored'; notes?: string; followUpAt?: number; notionSyncState?: 'pending' | 'synced' | 'failed'; updatedAt: number };
+export type JobState = {
+  jobId: string; status: 'new' | 'saved' | 'applied' | 'interview' | 'offer' | 'rejected' | 'ignored'; notes?: string; followUpAt?: number; notionSyncState?: 'pending' | 'synced' | 'failed'; updatedAt: number;
+  /** Implicit interest, learned with a small weight: details opened / listing clicked through. */
+  views?: number; listingOpens?: number; lastViewedAt?: number;
+};
 export type QuickSearchLink = { id: string; label: string; template: string; track?: OpportunityTrack; region?: OpportunityRegion; openedAt?: number };
 export type CommunityLink = { id: string; label: string; url: string; notes?: string; lastCheckedAt?: number };
 export type ProposalSnippet = { id: string; label: string; track: OpportunityTrack; body: string };

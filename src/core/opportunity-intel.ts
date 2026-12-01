@@ -133,7 +133,9 @@ export function formatPay(pay: Pick<Pay, 'min' | 'max' | 'currency' | 'period'>)
 
 // ── Quality / scam signals ──
 
-const RED_FLAGS: Array<[RegExp, string, number]> = [
+// [pattern, label, penalty, negatable]: a negatable flag doesn't fire when the sentence denies it
+// ("we will never ask for your bank details" is a reassurance, not a red flag).
+const RED_FLAGS: Array<[RegExp, string, number, boolean?]> = [
   [/\b(?:pay|payment|fee|deposit)\b.{0,25}\b(?:to apply|for (?:the )?training|registration|starter kit|to start|to join)\b|\b(?:registration|training|application|joining) fee\b/i, 'Asks you to pay', 45],
   [/\b(?:telegram|whatsapp|signal app|wechat)\b.{0,40}\b(?:contact|message|dm|apply|reach|text)\b|\b(?:contact|message|dm|apply|reach|text)\b.{0,30}\b(?:telegram|whatsapp|wechat)\b/i, 'Off-platform contact only', 15],
   [/\b(?:commission[- ]only|commission[- ]based|100% commission|paid on commission)\b/i, 'Commission-only pay', 20],
@@ -142,10 +144,20 @@ const RED_FLAGS: Array<[RegExp, string, number]> = [
   [/\b(?:mlm|multi[- ]level marketing|network marketing|binary options|dropshipping course)\b|\b(?:forex|crypto(?:currency)?) (?:trading|signals)\b.{0,60}\b(?:earn|profit|income|returns|no experience)\b/i, 'High-risk scheme', 30],
   [/\bearn \$?\d[\d,]*\+?\s*(?:per day|daily|a day|per week|weekly)\b|\bno experience (?:needed|required)\b.{0,40}\$\d/i, 'Too-good-to-be-true pay', 20],
   [/\b(?:data entry|captcha|copy[- ]paste)\b.{0,40}\b(?:earn|paid|income)\b/i, 'Low-quality gig', 12],
+  // Classic recruitment-fraud patterns (FTC / FBI IC3 job-scam guidance).
+  [/\b(?:send|provide|share|submit|need|require|asks? for)\b.{0,40}\b(?:bank (?:account|details|info(?:rmation)?)|routing number|ssn|social security(?: number)?|passport (?:copy|scan|number|details)|national id|credit card(?: details| number)?)\b/i, 'Asks for sensitive personal info', 35, true],
+  // "We'll send you a check to buy equipment from our approved vendor" — but not "check out our equipment".
+  [/\b(?:cheque|(?:a|the|your|by) check)\b.{0,40}\b(?:deposit|equipment|supplies|office setup)\b|\b(?:purchase|buy)\b.{0,40}\bfrom (?:our (?:(?:approved|designated|preferred|trusted) )?|(?:an?|the) (?:approved|designated|preferred|trusted) )(?:vendor|supplier)\b/i, 'Cheque / equipment scam pattern', 40, true],
+  [/\b(?:email|send|apply|contact|cv|resume|reach)\b.{0,40}\b[\w.+-]+@(?:gmail|yahoo|hotmail|outlook|aol|proton(?:mail)?)\.(?:com|me)\b/i, 'Personal email contact — verify the company', 8],
 ];
+const NEGATION = /\b(?:never|not|won't|will not|don't|do not|doesn't|does not|no one will)\b[^.!?]{0,40}$/i;
 
 export function redFlags(text: string): { flags: string[]; penalty: number } {
-  const found = RED_FLAGS.filter(([pattern]) => pattern.test(text));
+  const found = RED_FLAGS.filter(([pattern, , , negatable]) => {
+    const match = pattern.exec(text);
+    if (!match) return false;
+    return !negatable || !NEGATION.test(text.slice(Math.max(0, match.index - 60), match.index));
+  });
   return { flags: found.map(([, label]) => label), penalty: Math.min(60, found.reduce((sum, [, , weight]) => sum + weight, 0)) };
 }
 
@@ -160,9 +172,54 @@ export function engagementType(title: string, snippet = '', hint = ''): Opportun
   return 'unknown';
 }
 
+// ── Display ──
+
+const MINUTE = 60_000;
+const DAY_MS = 86_400_000;
+function agoText(ms: number, at: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / MINUTE);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'yesterday';
+  if (days < 7) return `${days} days ago`;
+  return `on ${new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+}
+
+/**
+ * "Posted 25 min ago" / "Posted 2 hours ago" / "Posted yesterday". Listings that only carry a date
+ * (stored as midnight UTC) stay at day precision rather than claiming "13 hours ago"; undated ones say
+ * when MORPHIOSE first found them. `fresh` = posted within 6 hours (worth acting on now).
+ */
+export function postedLabel(job: Pick<Job, 'postedAt' | 'fetchedAt'>, now = Date.now()): { text: string; fresh: boolean } {
+  if (job.postedAt) {
+    if (job.postedAt % DAY_MS === 0) {
+      const days = Math.floor((Math.floor(now / DAY_MS) * DAY_MS - job.postedAt) / DAY_MS);
+      return { text: days <= 0 ? 'Posted today' : days === 1 ? 'Posted yesterday' : days < 7 ? `Posted ${days} days ago` : `Posted ${agoText(days * DAY_MS, job.postedAt)}`, fresh: false };
+    }
+    return { text: `Posted ${agoText(now - job.postedAt, job.postedAt)}`, fresh: now - job.postedAt < 6 * 3_600_000 };
+  }
+  return { text: `Found ${agoText(now - job.fetchedAt, job.fetchedAt)}`, fresh: false };
+}
+
 // ── Ranking-time signals ──
 
-export function freshnessBoost(postedAt: number | undefined, fetchedAt: number, now = Date.now()): { points: number; label: string } {
+/**
+ * Full-time roles stay open for weeks; freelance gigs are usually awarded within days, and early
+ * proposals are the ones clients read. So gigs get a steeper curve: a big boost while fresh, a
+ * penalty once they are likely taken.
+ */
+export function freshnessBoost(postedAt: number | undefined, fetchedAt: number, now = Date.now(), jobType?: OpportunityJobType): { points: number; label: string } {
+  if (jobType === 'freelance') {
+    const ageHours = Math.max(0, (now - (postedAt ?? fetchedAt)) / 3_600_000);
+    if (ageHours < 6) return { points: 14, label: 'Just posted — early proposals stand out' };
+    if (ageHours < 24) return { points: 9, label: 'Posted today' };
+    if (ageHours < 72) return { points: 2, label: '' };
+    if (ageHours < 168) return { points: -8, label: 'Gig may already be awarded' };
+    return { points: -20, label: 'Likely filled' };
+  }
   const ageDays = Math.max(0, (now - (postedAt ?? fetchedAt)) / 86_400_000);
   if (ageDays < 1) return { points: 10, label: 'Posted today' };
   if (ageDays < 3) return { points: 6, label: 'Posted this week' };
@@ -174,8 +231,14 @@ export function freshnessBoost(postedAt: number | undefined, fetchedAt: number, 
 
 const STATUS_WEIGHT: Record<JobState['status'], number> = { new: 0, saved: 3, applied: 4, interview: 6, offer: 7, rejected: 0, ignored: -4 };
 type JobFeature = { key: string; label: string };
-export function jobFeatures(job: Pick<Job, 'track' | 'tags' | 'company' | 'sourceId' | 'jobType'>): JobFeature[] {
+const TITLE_STOPWORDS = new Set(['senior', 'junior', 'lead', 'principal', 'staff', 'head', 'remote', 'hybrid', 'onsite', 'developer', 'engineer', 'manager', 'specialist', 'expert', 'freelance', 'freelancer', 'contract', 'contractor', 'part', 'full', 'time', 'hiring', 'needed', 'wanted', 'looking', 'urgent', 'with', 'from', 'that', 'this', 'your', 'have', 'role', 'position', 'opportunity', 'project', 'help', 'need', 'team', 'company', 'work', 'based', 'level', 'mid', 'entry', 'intern', 'internship']);
+/** Distinctive words of a job title ("shopify", "theme", "hydrogen") — learned only once seen on 2+ jobs. */
+export function titleTerms(title: string): string[] {
+  return [...new Set(lower(title).normalize('NFKD').replace(/[^\p{L}\p{N}+#]+/gu, ' ').split(' ').filter((word) => word.length >= 4 && !/^\d+$/.test(word) && !TITLE_STOPWORDS.has(word)))].slice(0, 6);
+}
+export function jobFeatures(job: Pick<Job, 'track' | 'tags' | 'company' | 'sourceId' | 'jobType'> & Partial<Pick<Job, 'title'>>): JobFeature[] {
   return [
+    ...(job.title ? titleTerms(job.title).map((word) => ({ key: `kw:${word}`, label: word })) : []),
     ...job.track.map((track) => ({ key: `track:${track}`, label: track.replace('_', ' ') })),
     ...job.tags.slice(0, 8).map((tag) => ({ key: `tag:${lower(tag)}`, label: tag })),
     // Placeholder names ("Company not listed", "freelancer.com client") are not employers; learning from them would boost a whole marketplace.
@@ -187,31 +250,47 @@ export function jobFeatures(job: Pick<Job, 'track' | 'tags' | 'company' | 'sourc
 
 export type JobPreferenceModel = Map<string, { strength: number; label: string }>;
 
-/** Learns from your pipeline: saved/applied/interviewing pull similar jobs up, ignored pushes them down. */
+/** Implicit interest: opening details is a light vote, clicking through to the listing a stronger one. */
+export const VIEW_WEIGHT = 0.4;
+export const LISTING_OPEN_WEIGHT = 1.2;
+export function implicitJobWeight(state: Pick<JobState, 'views' | 'listingOpens'>): number {
+  return Math.min(1.2, VIEW_WEIGHT * (state.views ?? 0)) + Math.min(3, LISTING_OPEN_WEIGHT * (state.listingOpens ?? 0));
+}
+
+/**
+ * Learns from your pipeline: saved/applied/interviewing pull similar jobs up, ignored pushes them
+ * down — and, with a smaller weight, from what you open and click through to. Title keywords only
+ * count once they appear on two or more of the jobs you reacted to (one title is noise).
+ */
 export function learnJobPreferences(jobs: Job[], states: JobState[], now = Date.now()): JobPreferenceModel {
   const byId = new Map(jobs.map((job) => [job.id, job]));
-  const raw = new Map<string, { value: number; label: string }>();
+  const raw = new Map<string, { value: number; label: string; jobs: number }>();
+  const decayFrom = (at: number) => Math.pow(0.5, Math.max(0, now - at) / (45 * 86_400_000));
   for (const state of states) {
-    const weight = STATUS_WEIGHT[state.status];
     const job = byId.get(state.jobId);
-    if (!weight || !job) continue;
-    const decay = Math.pow(0.5, Math.max(0, now - state.updatedAt) / (45 * 86_400_000));
+    if (!job) continue;
+    const statusWeight = STATUS_WEIGHT[state.status] * decayFrom(state.updatedAt);
+    // An ignored job's earlier clicks don't count in its favour.
+    const implicit = state.status === 'ignored' ? 0 : implicitJobWeight(state) * decayFrom(state.lastViewedAt ?? state.updatedAt);
+    const weight = statusWeight + implicit;
+    if (!weight) continue;
     for (const feature of jobFeatures(job)) {
-      const entry = raw.get(feature.key) ?? { value: 0, label: feature.label };
-      entry.value += weight * decay;
+      const entry = raw.get(feature.key) ?? { value: 0, label: feature.label, jobs: 0 };
+      entry.value += weight;
+      entry.jobs += 1;
       raw.set(feature.key, entry);
     }
   }
-  return new Map([...raw].map(([key, { value, label }]) => [key, { strength: Math.tanh(value / 6), label }]));
+  return new Map([...raw].filter(([key, entry]) => !key.startsWith('kw:') || entry.jobs >= 2).map(([key, { value, label }]) => [key, { strength: Math.tanh(value / 6), label }]));
 }
 
 export function learnedBoost(job: Job, model: JobPreferenceModel): { points: number; reason?: string } {
   if (!model.size) return { points: 0 };
   const hits = jobFeatures(job).flatMap((feature) => { const pref = model.get(feature.key); return pref ? [{ ...pref, key: feature.key }] : []; });
-  const total = hits.reduce((sum, hit) => sum + hit.strength * (hit.key.startsWith('track:') ? 1 : hit.key.startsWith('company:') ? 1.2 : 0.5), 0);
+  const total = hits.reduce((sum, hit) => sum + hit.strength * (hit.key.startsWith('track:') ? 1 : hit.key.startsWith('company:') ? 1.2 : hit.key.startsWith('kw:') ? 0.4 : 0.5), 0);
   const points = Math.round(Math.max(-15, Math.min(15, total * 8)));
   const top = hits.filter((hit) => hit.strength > 0).sort((a, b) => b.strength - a.strength)[0];
-  const reason = points >= 3 && top ? `Like jobs you saved/applied to${top.key.startsWith('source:') ? '' : `: ${top.label}`}` : points <= -3 ? 'Similar to jobs you ignored' : undefined;
+  const reason = points >= 3 && top ? `Like jobs you engaged with${top.key.startsWith('source:') ? '' : `: ${top.label}`}` : points <= -3 ? 'Similar to jobs you ignored' : undefined;
   return { points, ...(reason ? { reason } : {}) };
 }
 
@@ -220,7 +299,7 @@ export type RankedJob = Job & { rankScore: number; rankReasons: string[] };
 /** Final ordering score = stored fit (skills/track/eligibility/pay/quality) + freshness + learned preference. */
 export function rankJobs(jobs: Job[], model: JobPreferenceModel, now = Date.now()): RankedJob[] {
   return jobs.map((job) => {
-    const fresh = freshnessBoost(job.postedAt, job.fetchedAt, now);
+    const fresh = freshnessBoost(job.postedAt, job.fetchedAt, now, job.jobType);
     const learned = learnedBoost(job, model);
     // Uncapped so budget/freshness/learning still separate jobs that all have a 100% skill fit.
     const rankScore = (job.fitRaw ?? job.matchScore) + fresh.points + learned.points;

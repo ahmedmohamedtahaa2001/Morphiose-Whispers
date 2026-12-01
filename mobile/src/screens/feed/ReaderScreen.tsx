@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeft, Archive, Globe2, Loader2, RefreshCw, Share2, Type, Unlock } from 'lucide-react';
+import { ArrowLeft, Archive, CloudDownload, CloudOff, Globe2, Loader2, RefreshCw, Share2, Type, Unlock } from 'lucide-react';
 import { Share } from '@capacitor/share';
 import { Capacitor } from '@capacitor/core';
-import type { Article, ArticleContent } from '../../../../src/infra/storage/types';
+import type { Article } from '../../../../src/infra/storage/types';
 import { db } from '../../../../src/infra/storage/db';
 import { extractAndStoreArticleContent, isMediumUrl } from '../../../../src/features/reader/extract';
-import { recordBehaviorSignal } from '../../../../src/features/ranking/adaptive';
+import { recordBehaviorSignal, recordDwell } from '../../../../src/features/ranking/adaptive';
 import { updateArticleState } from '../../../../src/infra/storage/repositories';
 import { validateSourceUrl } from '../../../../src/core/source-url';
 import { emit, errorText, haptic, hostOf, pushBackHandler, toast } from '../../ui/hooks';
 import { openExternal } from '../../platform/links';
+import { getReadPosition, setReadPosition } from '../../platform/reading';
+import { downloadForOffline, removeOffline, type OfflineContent } from '../../platform/offline';
 
 type Theme = 'dark' | 'sepia' | 'light';
 type Prefs = { size: number; theme: Theme; font: 'serif' | 'sans'; spacing: 'normal' | 'relaxed' };
@@ -21,8 +23,10 @@ const DEFAULT_PREFS: Prefs = { size: 19, theme: 'dark', font: 'serif', spacing: 
  * title, standfirst, then the body with real headings, lists, quotes, figures and code.
  * The HTML is the sanitized output of features/reader (structural tags, links, images only).
  */
-export function ReaderScreen({ article, sourceName, onClose, onArchive }: { article: Article; sourceName: string; onClose: () => void; onArchive: () => void }) {
-  const [content, setContent] = useState<ArticleContent>();
+export function ReaderScreen({ article, sourceName, onClose, onArchive, onOfflineChange }: { article: Article; sourceName: string; onClose: () => void; onArchive: () => void; onOfflineChange?: (offline: boolean) => void }) {
+  const [content, setContent] = useState<OfflineContent>();
+  const [saving, setSaving] = useState(false);
+  const [dlRatio, setDlRatio] = useState(0);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
   const [problem, setProblem] = useState('');
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
@@ -31,6 +35,7 @@ export function ReaderScreen({ article, sourceName, onClose, onArchive }: { arti
   const scroller = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLDivElement>(null);
   const markedRead = useRef(false);
+  const [minutesLeft, setMinutesLeft] = useState<number>();
 
   const close = () => { setClosing(true); setTimeout(onClose, 240); };
   useEffect(() => pushBackHandler(() => { if (panel) setPanel(false); else close(); }), [panel]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -40,14 +45,39 @@ export function ReaderScreen({ article, sourceName, onClose, onArchive }: { arti
   async function load(options: { refresh?: boolean; preferFreedium?: boolean } = {}) {
     setPhase('loading'); setProblem('');
     try {
-      const cached = options.refresh || options.preferFreedium ? undefined : await db.articleContent.get(article.id);
-      const result = cached?.html ? cached : await extractAndStoreArticleContent(article.id, article.canonicalUrl, options.preferFreedium ? { preferFreedium: true } : {});
+      const stored = await db.articleContent.get(article.id) as OfflineContent | undefined;
+      // Offline copies are always used first; re-extracting needs the network.
+      const cached = stored?.offline && !navigator.onLine ? stored : options.refresh || options.preferFreedium ? undefined : stored;
+      // Re-extracting a downloaded article keeps it downloaded (fresh copy, images re-inlined).
+      let result: OfflineContent = cached?.html ? cached : options.refresh && stored?.offline ? await downloadForOffline(article, undefined, { force: true }) : await extractAndStoreArticleContent(article.id, article.canonicalUrl, options.preferFreedium ? { preferFreedium: true } : {});
+      // A downloaded article re-read another way (e.g. via Freedium) stays downloaded: rebuild its offline copy.
+      if (stored?.offline && !result.offline) result = await downloadForOffline(article).catch(() => result);
       setContent(result); setPhase('ready');
       if (options.preferFreedium && result.via !== 'freedium') toast('Freedium could not open this story — showing the original page.');
-      scroller.current?.scrollTo({ top: 0 });
+      // Resume where the reader left off (not after an explicit re-extract), unless they had finished it.
+      const resume = options.refresh || options.preferFreedium ? 0 : await getReadPosition(article.id);
+      requestAnimationFrame(() => {
+        const element = scroller.current;
+        if (!element) return;
+        if (resume > 0.03 && resume < 0.92) { element.scrollTo({ top: resume * (element.scrollHeight - element.clientHeight) }); toast(`Resumed at ${Math.round(resume * 100)}%.`, { action: { label: 'Start over', run: () => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }) } }); }
+        else element.scrollTo({ top: 0 });
+      });
     } catch (error) { setProblem(errorText(error, 'This page could not be turned into a readable article.')); setPhase('error'); }
   }
-  useEffect(() => { void load(); void recordBehaviorSignal(article.id, 'opened'); }, [article.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); }, [article.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Reading time is the strongest implicit taste signal (ranking/taste: dwell). The open itself was
+  // already recorded when the card was tapped — recording it again here double-counted every read.
+  useEffect(() => {
+    let activeMs = 0;
+    let since = document.hidden ? 0 : Date.now();
+    const onVisibility = () => { if (document.hidden) { if (since) activeMs += Date.now() - since; since = 0; } else since = Date.now(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (since) activeMs += Date.now() - since;
+      void recordDwell(article.id, activeMs / 1000);
+    };
+  }, [article.id]);
 
   // Reading progress bar + "read" once the end is reached.
   useEffect(() => {
@@ -58,13 +88,26 @@ export function ReaderScreen({ article, sourceName, onClose, onArchive }: { arti
       frame = 0;
       const ratio = element.scrollHeight <= element.clientHeight ? 1 : element.scrollTop / (element.scrollHeight - element.clientHeight);
       progress.current?.style.setProperty('transform', `scaleX(${Math.min(1, ratio)})`);
+      if (element.scrollHeight > element.clientHeight) setReadPosition(article.id, ratio);
+      const total = content?.readingMinutes ?? 0;
+      setMinutesLeft(total ? Math.max(0, Math.ceil(total * (1 - Math.min(1, ratio)))) : undefined);
       if (ratio > 0.92 && !markedRead.current) { markedRead.current = true; void updateArticleState(article.id, { state: 'read' }).then(() => recordBehaviorSignal(article.id, 'read')).then(() => emit('signal-state-changed')); }
     };
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(measure); };
     measure();
     element.addEventListener('scroll', onScroll, { passive: true });
     return () => { cancelAnimationFrame(frame); element.removeEventListener('scroll', onScroll); };
-  }, [phase, article.id]);
+  }, [phase, article.id, content?.readingMinutes]);
+
+  async function toggleOffline() {
+    if (saving) return;
+    setSaving(true); haptic.tap();
+    try {
+      if (content?.offline) { await removeOffline(article.id); setContent({ ...content, offline: false }); onOfflineChange?.(false); toast('Removed the offline copy.'); }
+      else { const stored = await downloadForOffline(article, (step) => setDlRatio(step.phase === 'extracting' ? 0.1 : step.phase === 'saving' ? 0.95 : step.total ? 0.1 + 0.85 * ((step.done ?? 0) / step.total) : 0.5)); setContent(stored); onOfflineChange?.(true); haptic.success(); toast('Downloaded — you can read this offline.', { tone: 'ok' }); }
+    } catch (error) { toast(errorText(error, 'Could not download this article.'), { tone: 'error' }); }
+    finally { setSaving(false); setDlRatio(0); }
+  }
 
   async function share() {
     try { if (Capacitor.isNativePlatform()) await Share.share({ title: article.title, url: article.canonicalUrl, dialogTitle: 'Share article' }); else await navigator.clipboard.writeText(article.canonicalUrl); }
@@ -72,18 +115,21 @@ export function ReaderScreen({ article, sourceName, onClose, onArchive }: { arti
   }
 
   const title = content?.title || article.title;
-  const hero = article.imageUrl && validateSourceUrl(article.imageUrl).ok ? article.imageUrl : undefined;
-  const bodyHasHero = Boolean(hero && content?.html?.includes(hero));
+  const heroUrl = article.imageUrl && validateSourceUrl(article.imageUrl).ok ? article.imageUrl : undefined;
+  const bodyHasHero = Boolean(content?.heroInBody || (heroUrl && content?.html?.includes(heroUrl)));
+  const hero = content?.heroData || heroUrl;
   const standfirst = content?.excerpt && !content.html?.slice(0, 600).includes(content.excerpt.slice(0, 50)) ? content.excerpt : undefined;
   const medium = isMediumUrl(article.canonicalUrl) || content?.via === 'freedium';
 
   return <div className={`rs rs-${prefs.theme} rs-${prefs.font} rs-${prefs.spacing} ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label={`Reader: ${title}`} style={{ '--rs-size': `${prefs.size}px` } as CSSProperties}>
     <header className="rs-bar">
       <button type="button" className="rs-icon" aria-label="Close reader" onClick={close}><ArrowLeft size={21} /></button>
-      <span className="rs-host">{hostOf(article.canonicalUrl)}{content?.via === 'freedium' && <em><Unlock size={11} /> Freedium</em>}</span>
+      <span className="rs-host">{hostOf(article.canonicalUrl)}{content?.via === 'freedium' && <em><Unlock size={11} /> Freedium</em>}{phase === 'ready' && minutesLeft !== undefined && <em className="rs-left">{minutesLeft ? `${minutesLeft} min left` : 'Done'}</em>}</span>
       <button type="button" className={`rs-icon ${panel ? 'is-on' : ''}`} aria-label="Text settings" aria-expanded={panel} onClick={() => { haptic.tap(); setPanel(!panel); }}><Type size={20} /></button>
+      {phase === 'ready' && <button type="button" className={`rs-icon ${content?.offline ? 'is-on' : ''}`} aria-label={content?.offline ? 'Remove offline copy' : 'Download for offline'} disabled={saving} onClick={() => void toggleOffline()}>{saving ? <Loader2 size={19} className="spin" /> : content?.offline ? <CloudOff size={19} /> : <CloudDownload size={19} />}</button>}
       <button type="button" className="rs-icon" aria-label="Share" onClick={() => void share()}><Share2 size={19} /></button>
       <div className="rs-progress" ref={progress} aria-hidden="true" />
+      {saving && <div className="rs-dl-progress" style={{ transform: `scaleX(${dlRatio})` }} aria-hidden="true" />}
     </header>
 
     {panel && <div className="rs-panel" role="group" aria-label="Text settings">

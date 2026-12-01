@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { WifiOff } from 'lucide-react';
 import { BriefcaseBusiness, Crosshair, Inbox, Plus, Waves } from 'lucide-react';
 import { App as NativeApp } from '@capacitor/app';
 import { FeedScreen } from './screens/feed/FeedScreen';
 import { CaptureSheet, type CaptureDraft } from './screens/CaptureSheet';
 import type { ControlSection } from './screens/ControlRoom';
-import { emit, haptic, popBackHandler, toast, useBus, type Toast } from './ui/hooks';
+import { emit, haptic, pendingRoute, popBackHandler, toast, useBus, type Toast } from './ui/hooks';
 import { Scramble, prefersReducedMotion } from './ui/motion';
 import { badgeText } from './platform/chrome-shim';
 import { isNative, listenForShares, parseShare } from './platform/native';
@@ -25,6 +26,12 @@ export function App() {
   const [capture, setCapture] = useState<{ open: boolean; draft?: CaptureDraft }>({ open: false });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [badge, setBadge] = useState(badgeText());
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const sync = () => { setOnline(navigator.onLine); if (navigator.onLine) toast('Back online.', { tone: 'ok' }); };
+    window.addEventListener('online', sync); window.addEventListener('offline', sync);
+    return () => { window.removeEventListener('online', sync); window.removeEventListener('offline', sync); };
+  }, []);
   const [intro, setIntro] = useState<'show' | 'lift' | 'done'>(() => prefersReducedMotion() ? 'done' : 'show');
 
   function go(next: Tab) {
@@ -45,6 +52,7 @@ export function App() {
   useBus<string>('morphiose-navigate', (target) => {
     if (!target) return;
     if (target.startsWith('control')) { setControl({ section: (target.split(':')[1] as ControlSection | undefined) }); return; }
+    if (target.startsWith('jobs:')) { setControl(undefined); pendingRoute.jobsView = target.split(':')[1]; go('jobs'); emit('morphiose-jobs-view', pendingRoute.jobsView); return; }
     setControl(undefined);
     go(target === 'insights' ? 'pulse' : (TABS.some((item) => item.id === target) ? target as Tab : 'feed'));
   });
@@ -95,6 +103,7 @@ export function App() {
     <CaptureSheet open={capture.open} draft={capture.draft} onClose={() => setCapture({ open: false })} />
     {control && <Suspense fallback={null}><ControlRoom section={control.section} onClose={() => setControl(undefined)} /></Suspense>}
 
+    {!online && <div className="net-banner" role="status"><WifiOff size={15} /><span>You’re offline — downloaded articles still work</span><button type="button" onClick={() => { go('feed'); emit('signal-filter', 'offline'); }}>Open</button></div>}
     <div className="toasts" aria-live="polite">{toasts.map((item) => <div key={item.id} className={`toast ${item.tone ? `is-${item.tone}` : ''}`} role={item.tone === 'error' ? 'alert' : 'status'}><span>{item.text}</span>{item.action && <button type="button" onClick={() => { item.action?.run(); setToasts((current) => current.filter((other) => other.id !== item.id)); }}>{item.action.label}</button>}</div>)}</div>
 
     {intro !== 'done' && <div className={`curtain ${intro === 'lift' ? 'is-lifting' : ''}`} aria-hidden="true">

@@ -109,7 +109,7 @@ describe('scoring and ranking', () => {
     const marketplaceModel = learnJobPreferences([base('m1', { company: 'freelancer.com client', title: 'Meta Ads manager' } as Partial<Job>)], [{ jobId: 's:https://jobs.dev/m1', status: 'applied', updatedAt: now }], now);
     expect([...marketplaceModel.keys()].some((key) => key.startsWith('company:'))).toBe(false);
     const ranked = rankJobs([base('x', { company: 'Acme', tags: ['liquid'] } as Partial<Job>)], model, now);
-    expect(ranked[0]!.rankReasons[0]).toMatch(/Like jobs you saved\/applied/);
+    expect(ranked[0]!.rankReasons[0]).toMatch(/Like jobs you engaged with/);
   });
   it('the Radar view gathers remote + freelance across regions and hides roles you cannot take', () => {
     const settings = { ...defaultOpportunitySettings(), minScore: 0, postedWithin: 'all' as const };

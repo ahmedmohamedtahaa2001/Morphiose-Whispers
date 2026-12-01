@@ -4,6 +4,10 @@ export const DIVERSITY_WINDOW = 6;
 export const MAX_SOURCE_ITEMS_IN_WINDOW = 2;
 const SOURCE_REPEAT_PENALTY = 18;
 const CLUSTER_REPEAT_PENALTY = 8;
+/** Suggested `tagPenalty`: each earlier item in the window sharing the lead tag costs this much. */
+export const TAG_REPEAT_PENALTY = 7;
+
+const leadTag = (article: Article) => article.tags?.[0]?.trim().toLocaleLowerCase();
 
 /**
  * Keeps the deterministic score as the primary signal while preventing a
@@ -11,18 +15,22 @@ const CLUSTER_REPEAT_PENALTY = 8;
  * This is intentionally local and explainable: no opaque engagement model or
  * remote profile is needed.
  */
-export function diversifyArticles(articles: Article[], options: { windowSize?: number; maxPerSource?: number } = {}): Article[] {
+export function diversifyArticles(articles: Article[], options: { windowSize?: number; maxPerSource?: number; /** Off by default; see TAG_REPEAT_PENALTY. */ tagPenalty?: number } = {}): Article[] {
   const windowSize = Math.max(1, options.windowSize ?? DIVERSITY_WINDOW);
   const maxPerSource = Math.max(1, options.maxPerSource ?? MAX_SOURCE_ITEMS_IN_WINDOW);
+  const tagPenalty = Math.max(0, options.tagPenalty ?? 0);
   const remaining = [...articles];
   const ordered: Article[] = [];
   while (remaining.length > 0) {
     const recent = ordered.slice(-windowSize);
     const sourceCounts = new Map<string, number>();
     const clusterCounts = new Map<string, number>();
+    const tagCounts = new Map<string, number>();
     recent.forEach((article) => {
       sourceCounts.set(article.sourceIds[0] ?? 'unknown', (sourceCounts.get(article.sourceIds[0] ?? 'unknown') ?? 0) + 1);
       if (article.clusterId) clusterCounts.set(article.clusterId, (clusterCounts.get(article.clusterId) ?? 0) + 1);
+      const tag = tagPenalty ? leadTag(article) : undefined;
+      if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
     });
     // Same selection rule as before, without indexOf/filter inside the loop (was O(n³)).
     const sourceOf = (article: Article) => article.sourceIds[0] ?? 'unknown';
@@ -36,7 +44,8 @@ export function diversifyArticles(articles: Article[], options: { windowSize?: n
       if (hasOpenSourceSlot && sourceCount >= maxPerSource) continue;
       if (bestIndex === -1) bestIndex = index;
       const clusterCount = article.clusterId ? clusterCounts.get(article.clusterId) ?? 0 : 0;
-      const penalty = (sourceCount >= maxPerSource ? SOURCE_REPEAT_PENALTY : sourceCount * 2) + clusterCount * CLUSTER_REPEAT_PENALTY;
+      const tag = tagPenalty ? leadTag(article) : undefined;
+      const penalty = (sourceCount >= maxPerSource ? SOURCE_REPEAT_PENALTY : sourceCount * 2) + clusterCount * CLUSTER_REPEAT_PENALTY + (tag ? (tagCounts.get(tag) ?? 0) * tagPenalty : 0);
       const candidateScore = article.score - penalty;
       const best = remaining[bestIndex];
       if (candidateScore > bestScore || (candidateScore === bestScore && (article.publishedAt ?? article.fetchedAt) > (best?.publishedAt ?? best?.fetchedAt ?? 0))) {

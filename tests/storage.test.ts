@@ -64,6 +64,23 @@ describe('local storage repositories', () => {
     expect(await migrated.articleStates.get('tagged')).toMatchObject({ state: 'read', saved: true });
     await migrated.delete();
   });
+
+  it('indexes existing offline downloads when upgrading to v14, leaving plain reader copies out', async () => {
+    const name = `signal-offline-${crypto.randomUUID()}`;
+    const legacy = new Dexie(name);
+    legacy.version(13).stores({ articles: 'id', articleStates: 'articleId', articleContent: 'articleId, extractedAt' });
+    await legacy.open();
+    await legacy.table('articleContent').bulkPut([
+      { articleId: 'downloaded', url: 'https://example.com/a', title: 'A', text: 'hello world', html: '<p>hello world</p>', readingMinutes: 3, extractedAt: 1, offline: true, offlineAt: 50, offlineBytes: 1234, offlineImages: { kept: 2, total: 3 } },
+      { articleId: 'cached-only', url: 'https://example.com/b', title: 'B', text: 'text', readingMinutes: 1, extractedAt: 1 },
+    ]);
+    legacy.close();
+    const migrated = new SignalDatabase(name);
+    await migrated.open();
+    expect(await migrated.offlineMeta.toArray()).toEqual([{ articleId: 'downloaded', offlineAt: 50, bytes: 1234, readingMinutes: 3, images: { kept: 2, total: 3 } }]);
+    expect(await migrated.articleContent.count()).toBe(2);
+    await migrated.delete();
+  });
 });
 
 describe('curated library feed audit', () => {

@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased — 2026-12-01
+
+**Feed algorithm** (`features/ranking/foryou.ts`, shared by Android and the extension)
+- **Fixed: frozen recency.** Recency was baked into the score at ingestion, so a story fetched while fresh kept ~40 points forever. `liveArticleScore` (core/rank) recomputes it at view time (`Article.scoredAt` records when the score was computed).
+- **Fixed: re-syncs reset `fetchedAt`.** Every hourly sync overwrote it for articles still listed in their feed; `upsertArticle` now keeps the first-seen time ("new since last visit" relies on it).
+- **For you v2** — live score + coverage (*Covered by N of your sources*, up to +12) − already read (−30) / opened (−8) − fatigue for cards shown in 3+ sessions but never opened (−6 each, max −24), then the interest boost fading to 40% over two weeks, then diversity. Ranks against a snapshot taken at load, so marking a card read never makes the list jump.
+- **Topic diversity** (`diversifyArticles` `tagPenalty`, opt-in): a run of the same lead topic is broken up.
+- **Reading time is a taste signal**: the reader records dwell on the existing "opened" signal (1× → 2.5×); the reader no longer double-counts the open.
+- **Concepts the model could not learn**: n8n (below the 4-letter keyword minimum), Zapier & Make, No-code, Claude, ChatGPT, Shopify themes, DTC brands.
+- **Trending in your sources** (`features/ranking/trending.ts`): tags several different sources picked up in the last day, far above their weekly baseline (Poisson-style burst score; synonyms merged; backfills dated by publish time). Shown as chips on For you / Latest; tap to filter.
+
+**Opportunities algorithm** (`core/opportunity-intel.ts`)
+- Freshness by engagement type: freelance gigs get +14 in the first hours ("early proposals stand out") and −20 once likely awarded; full-time keeps the gentler curve.
+- Learns from opening details (0.4) and clicking through to listings (1.2), and from title keywords once they appear on 2+ jobs. The ranking uses a load-time snapshot, so opening a job never reshuffles the list.
+- Recruitment-fraud flags: requests for bank/ID details, the cheque / "approved vendor" equipment scam, personal-email recruiters — with a negation guard ("we will never ask for…"). `MATCHING_VERSION` 5 re-scores stored jobs once.
+- Job scoring is ~11× faster (2.9 → 0.25 ms per listing): text is normalized once per job instead of once per phrase checked, phrases are cached, and the one-time re-score writes in bulk. Guarded by `tests/perf/jobs.perf.test.ts`.
+
+**Lighter syncing (both apps)**
+- Re-syncs skip articles that did not change (no rewrite, re-cluster or re-index): an unchanged re-sync of 320 articles went from 376 ms to 38 ms. Guarded by `tests/perf/resync.perf.test.ts`.
+- Adaptive per-source polling (`Source.nextFetchAt`, `nextFetchDelay`): each source is checked about every half of its usual posting gap (1–12 h; daily if quiet for two weeks). Manual resync checks everything.
+- Extension: browser start no longer forces a full jobs refresh a minute later; the dashboard's scroll bar no longer re-renders the page.
+- Android: Auto-sync setting (every 1 / 3 / 6 hours, or manual only); automatic syncs pause below 20% battery when not charging.
+- Opportunities show "Posted 25 min ago / 2 hours ago / yesterday" (day precision for date-only listings, "Found …" for undated ones); listings under 6 hours old are highlighted.
+
+**Android app**
+- Fixed: the reader closed by itself 2–3 s after opening (a background sync reloaded the list and the open article left it).
+- Offline reading: download articles with images (parallel, retried, resized to phone size, trackers skipped), Offline tab with storage use, refresh/remove per article, clear read, remove all, auto-download saved on Wi-Fi, 300 MB cap that only evicts read copies; resume where you left off and "min left" in the reader.
+- Hourly feed auto-update with a "new signals" pill instead of re-sorting mid-scroll; offline banner.
+- Feed: synced-ago label, new-since-last-visit markers, day headings in Latest, mark all read with undo, compact layout, read-progress and offline markers on cards, debounced search with a clear button, per-filter empty states.
+- Jobs: Pipeline view (follow-ups due/overdue, by stage); marking a job applied sets a follow-up a week later; follow-up notifications.
+- Performance: feed cards no longer re-render on every pull-to-refresh frame; no live blur on scrolling cards and paused background animation while scrolling; Readability and the feed parser load on demand (startup chunk 243 KB → 44 KB); offline list reads a light index table (Dexie v14 `offlineMeta`).
+
 ## 1.1.0 — Reader window, Notion web clipper, Medium via Freedium — 2026-11-28
 
 - **Reader pop-up window** (Chrome, `entrypoints/reader`): Reader mode opens a dedicated window with the full article — headings, images, links, lists and code — text size, dark/sepia/light themes, wide column, save, re-extract, and auto-mark-read at the end. Missing site access is offered as a one-click *Allow access* instead of an error. Android renders the same rich article in the article sheet.

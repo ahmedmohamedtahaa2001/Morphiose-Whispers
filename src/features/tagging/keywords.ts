@@ -40,6 +40,16 @@ const concepts: TagConcept[] = [
   { label: 'Analytics', aliases: ['analytics', 'attribution', 'ga4', 'google analytics', 'التحليلات'], weight: 3 },
   { label: 'Email marketing', aliases: ['email marketing', 'email campaign', 'newsletter marketing'], weight: 3 },
   { label: 'TikTok Ads', aliases: ['tiktok ads', 'tiktok advertising'], weight: 4 },
+  // Core subjects of the digest library that the interest model could not learn before: "n8n" is
+  // below the 4-letter keyword minimum, and none of these were concepts. Ambiguous bare words
+  // ("liquid", "make", "notion") are deliberately not aliases.
+  { label: 'n8n', aliases: ['n8n', 'n8n io', 'n8n workflow', 'n8n workflows'], weight: 5, related: ['Automation', 'No-code', 'AI agents'] },
+  { label: 'Zapier & Make', aliases: ['zapier', 'make com', 'integromat'], weight: 4, related: ['Automation', 'n8n', 'No-code'] },
+  { label: 'No-code', aliases: ['no code', 'nocode', 'low code', 'lowcode'], weight: 3, related: ['Automation', 'n8n'] },
+  { label: 'Claude', aliases: ['claude', 'claude code', 'anthropic'], weight: 5, related: ['LLMs', 'AI', 'AI agents'] },
+  { label: 'ChatGPT', aliases: ['chatgpt', 'openai', 'gpt 4', 'gpt 4o', 'gpt 5', 'gpt4', 'gpt5'], weight: 4, related: ['LLMs', 'AI'] },
+  { label: 'Shopify themes', aliases: ['shopify liquid', 'liquid template', 'liquid templates', 'shopify theme', 'shopify themes', 'theme development', 'online store 2 0'], weight: 5, related: ['Shopify', 'Web development'] },
+  { label: 'DTC brands', aliases: ['dtc', 'd2c', 'direct to consumer', 'dtc brand', 'dtc brands'], weight: 4, related: ['E-commerce', 'Marketing'] },
 ];
 
 const stopWords = new Set(normalizeText(`a an and are as at be by for from in into is it its of on or our that the their this to with how what why when where who will can your you we they new using use used after before over under about more most less very than not all any each per via vs if but has have had was were been being do does did which while across`).split(' '));

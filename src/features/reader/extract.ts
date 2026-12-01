@@ -1,4 +1,3 @@
-import { Readability } from '@mozilla/readability';
 import { fetchFeed } from '../../infra/http/client';
 import { db } from '../../infra/storage/db';
 import type { ArticleContent } from '../../infra/storage/types';
@@ -49,7 +48,13 @@ export function isFreediumUrl(url: string): boolean { try { return /(^|\.)freedi
 
 export type ReadableArticle = ArticleContent & { html: string; byline?: string; siteName?: string; excerpt?: string; via: 'original' | 'freedium'; readUrl: string };
 
-export function extractReadableContent(html: string, url: string, now = Date.now()): ReadableArticle | undefined {
+// Readability (~95 KB) is only needed when an article is actually opened: load it on first use
+// instead of at app start.
+let readability: Promise<typeof import('@mozilla/readability')> | undefined;
+const loadReadability = () => (readability ??= import('@mozilla/readability'));
+
+export async function extractReadableContent(html: string, url: string, now = Date.now()): Promise<ReadableArticle | undefined> {
+  const { Readability } = await loadReadability();
   if (typeof DOMParser === 'undefined') throw new Error('Reader mode needs a document-capable surface.');
   const document = new DOMParser().parseFromString(html, 'text/html');
   // Readability resolves relative links against the document URL.
@@ -69,7 +74,7 @@ export function extractReadableContent(html: string, url: string, now = Date.now
 async function fetchReadable(url: string, readUrl: string, via: ReadableArticle['via'], options: { fetchImpl?: typeof fetch }): Promise<{ article?: ReadableArticle; html?: string; error?: string }> {
   const result = await fetchFeed(readUrl, {}, { ...options, timeoutMs: 20_000, maxBytes: 4_000_000 });
   if (result.kind !== 'ok') return { error: result.kind === 'error' ? result.message : 'Article content was not available.' };
-  const article = extractReadableContent(result.text, readUrl);
+  const article = await extractReadableContent(result.text, readUrl);
   // A Freedium page that is only a loader/challenge has almost no text: treat it as a miss.
   if (!article || (via === 'freedium' && article.text.length < 400)) return { html: result.text, error: 'No readable article text.' };
   return { article: { ...article, url, via, readUrl }, html: result.text };

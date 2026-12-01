@@ -40,7 +40,9 @@ export async function upsertArticle(article: Article, options: { index?: boolean
   await db.transaction('rw', db.articles, db.articleStates, async () => {
     const existing = await db.articles.get(article.id) ?? await db.articles.where('canonicalUrl').equals(article.canonicalUrl).first();
     const articleId = existing?.id ?? article.id;
-    await db.articles.put(existing ? { ...existing, ...article, id: articleId, sourceIds: [...new Set([...existing.sourceIds, ...article.sourceIds])] } : article);
+    // Re-syncs refresh content and score, but `fetchedAt` stays the first-seen time: overwriting it
+    // made every still-listed article look "new" again after each hourly sync.
+    await db.articles.put(existing ? { ...existing, ...article, id: articleId, fetchedAt: Math.min(existing.fetchedAt, article.fetchedAt), sourceIds: [...new Set([...existing.sourceIds, ...article.sourceIds])] } : article);
     const state = await db.articleStates.get(articleId);
     if (!state) await db.articleStates.add({ articleId, state: 'unread', saved: false, lastUpdatedAt: Date.now() });
   });

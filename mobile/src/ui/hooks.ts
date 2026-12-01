@@ -53,6 +53,9 @@ export const haptic = {
 /* ── Back-button stack: sheets and overlays register a closer; Android back pops the top one. ── */
 
 const closers: Array<() => void> = [];
+/** A sub-view to open once a lazily loaded screen mounts (e.g. a notification → Jobs › Pipeline). */
+export const pendingRoute: { jobsView?: string } = {};
+
 export function pushBackHandler(close: () => void): () => void {
   closers.push(close);
   return () => { const index = closers.lastIndexOf(close); if (index >= 0) closers.splice(index, 1); };

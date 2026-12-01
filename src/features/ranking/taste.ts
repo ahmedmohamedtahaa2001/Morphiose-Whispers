@@ -48,10 +48,17 @@ export function articleFeatures(article: Pick<Article, 'title' | 'tags' | 'match
   return features.filter((feature) => !seen.has(feature.key) && Boolean(seen.add(feature.key)));
 }
 
-export function signalWeight(signal: Pick<BehaviorSignal, 'kind' | 'count' | 'updatedAt'>, now = Date.now()): number {
+/**
+ * Time spent in the reader turns a tap into real evidence: an "opened" signal with dwell bucket
+ * 0 (<15 s) · 1 (<1 min) · 2 (<3 min) · 3 (3 min+) counts 1× · 1.5× · 2× · 2.5×.
+ */
+export const DWELL_BONUS = 0.5;
+
+export function signalWeight(signal: Pick<BehaviorSignal, 'kind' | 'count' | 'updatedAt' | 'dwellBucket'>, now = Date.now()): number {
   const ageDays = Math.max(0, (now - signal.updatedAt) / 86_400_000);
   const decay = Math.pow(0.5, ageDays / HALF_LIFE_DAYS);
-  return KIND_WEIGHT[signal.kind] * (1 + Math.log(Math.max(1, signal.count))) * decay;
+  const dwell = signal.kind === 'opened' ? 1 + DWELL_BONUS * Math.max(0, Math.min(3, signal.dwellBucket ?? 0)) : 1;
+  return KIND_WEIGHT[signal.kind] * dwell * (1 + Math.log(Math.max(1, signal.count))) * decay;
 }
 
 /** Pure profile builder — the core learning step. */
@@ -108,14 +115,28 @@ export function personalBoost(article: Pick<Article, 'title' | 'tags' | 'matched
   return { boost, reasons, overlap: contributions.filter((item) => item.value > 0).length };
 }
 
+/** Interest matches count fully on fresh articles and fade to 40% over two weeks. */
+export const BOOST_AGE_FLOOR = 0.4;
+export const BOOST_AGE_DAYS = 14;
+export function boostAgeFactor(article: Pick<Article, 'publishedAt' | 'fetchedAt'>, now = Date.now()): number {
+  const at = Math.min(article.publishedAt ?? article.fetchedAt, article.fetchedAt);
+  const ageDays = Math.max(0, (now - at) / 86_400_000);
+  return Math.max(BOOST_AGE_FLOOR, 1 - ageDays / BOOST_AGE_DAYS);
+}
+
 /**
  * Re-orders the For You feed by base score + personal boost. Every
  * EXPLORE_EVERY-th slot goes to a strong article outside known interests so
  * the model keeps discovering instead of collapsing into a filter bubble.
+ * With `boostAgeDecay`, a strong interest match no longer lets a two-week-old
+ * article outrank today's news (see boostAgeFactor).
  */
-export function personalizeFeed(articles: Article[], profile: TasteProfile): PersonalizedArticle[] {
+export function personalizeFeed(articles: Article[], profile: TasteProfile, options: { now?: number; boostAgeDecay?: boolean } = {}): PersonalizedArticle[] {
+  const now = options.now ?? Date.now();
   const scored = articles.map((article) => {
-    const { boost, reasons, overlap } = personalBoost(article, profile);
+    const personal = personalBoost(article, profile);
+    const boost = options.boostAgeDecay && personal.boost > 0 ? Math.round(personal.boost * boostAgeFactor(article, now)) : personal.boost;
+    const { reasons, overlap } = personal;
     return { article: { ...article, score: article.score + boost, personalBoost: boost, matchedReasons: reasons.length ? [...reasons, ...article.matchedReasons] : article.matchedReasons } as PersonalizedArticle, overlap, base: article.score };
   });
   scored.sort((a, b) => b.article.score - a.article.score || b.article.fetchedAt - a.article.fetchedAt);

@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie';
-import type { Article, ArticleContent, ArticleState, BehaviorSignal, DigestSnapshot, FetchRun, Job, JobSource, JobState, OpportunitySettings, SearchIndexRecord, Settings, Source, StoredTopic, SyncOutbox, TasteSettings, DailyActivity, HuntListing, HuntSettings, HuntSourceState, HuntState } from './types';
+import type { Article, ArticleContent, ArticleState, BehaviorSignal, DigestSnapshot, FetchRun, Job, JobSource, JobState, OpportunitySettings, SearchIndexRecord, Settings, Source, StoredTopic, SyncOutbox, TasteSettings, DailyActivity, HuntListing, HuntSettings, HuntSourceState, HuntState, OfflineMeta } from './types';
 
 export class SignalDatabase extends Dexie {
   sources!: Table<Source, string>;
@@ -23,6 +23,7 @@ export class SignalDatabase extends Dexie {
   huntStates!: Table<HuntState, string>;
   huntSources!: Table<HuntSourceState, string>;
   huntSettings!: Table<HuntSettings, string>;
+  offlineMeta!: Table<OfflineMeta, string>;
 
   constructor(name = 'signal') {
     super(name);
@@ -58,6 +59,14 @@ export class SignalDatabase extends Dexie {
     this.version(11).stores({ tasteSettings: 'id' });
     this.version(12).stores({ activity: 'id' });
     this.version(13).stores({ huntListings: 'id, sourceId, query, type, lastSeenAt, firstSeenAt', huntStates: 'candidateId, status', huntSources: 'id', huntSettings: 'id' });
+    // Offline downloads index: lets lists and counts skip loading multi-MB article copies.
+    this.version(14).stores({ offlineMeta: 'articleId, offlineAt' }).upgrade(async (tx) => {
+      const rows: OfflineMeta[] = [];
+      await tx.table('articleContent').each((content: ArticleContent & { offline?: boolean; offlineAt?: number; offlineBytes?: number; offlineImages?: { kept: number; total: number } }) => {
+        if (content.offline) rows.push({ articleId: content.articleId, offlineAt: content.offlineAt ?? Date.now(), bytes: content.offlineBytes ?? (content.html?.length ?? 0) + content.text.length, readingMinutes: content.readingMinutes, images: content.offlineImages });
+      });
+      if (rows.length) await tx.table('offlineMeta').bulkPut(rows);
+    });
   }
 }
 

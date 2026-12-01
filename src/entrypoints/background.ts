@@ -26,7 +26,7 @@ export default defineBackground(() => {
       await chrome.storage.local.set({ newsLastSyncAt: now });
       await db.settings.put({ id: 'settings', topicMode: settings?.topicMode ?? 'source_only', refreshMinutes: settings?.refreshMinutes ?? 1440, retentionDays: settings?.retentionDays ?? 90, ...settings, newsLastSyncAt: now });
       try {
-        await ingestConfiguredSources();
+        await ingestConfiguredSources({ force });
         const config = await getNotionConfig();
         if (config) await processNotionOutbox(createNotionClient(config.token, config.databaseId));
         return { ok: true };
@@ -38,7 +38,9 @@ export default defineBackground(() => {
     const existing = await chrome.alarms.get('signal-refresh-daily');
     if (reset || !existing) await chrome.alarms.create('signal-refresh-daily', { delayInMinutes: 1440, periodInMinutes: 1440 });
   };
-  const scheduleOpportunityRefresh = async () => { await chrome.alarms.create('morphiose-opportunities-daily', { delayInMinutes: 1, periodInMinutes: 1440 }); };
+  // Keep an existing schedule: re-creating it on every browser start meant a full jobs refresh (network + scoring
+  // thousands of listings) one minute after each launch. catchUpOpportunities still covers a missed day.
+  const scheduleOpportunityRefresh = async () => { if (!(await chrome.alarms.get('morphiose-opportunities-daily'))) await chrome.alarms.create('morphiose-opportunities-daily', { delayInMinutes: 1, periodInMinutes: 1440 }); };
   // Single-flight: the daily alarm, the catch-up check and a manual Refresh can overlap. Two concurrent
   // runs each see the other's inserts as duplicates (so the user is told "0 new") and can double-insert.
   let opportunityRefreshInFlight: ReturnType<typeof runOpportunityRefreshOnce> | undefined;

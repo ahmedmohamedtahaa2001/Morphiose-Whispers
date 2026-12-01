@@ -50,10 +50,11 @@ export async function ensureOpportunityDefaults(): Promise<void> {
     // Re-score previously saved records once after matcher changes so old
     // classifications do not keep filtering out valid jobs indefinitely.
     const outdatedJobs = await db.jobs.filter((job) => job.matchingVersion !== MATCHING_VERSION).toArray();
-    for (const oldJob of outdatedJobs) {
+    // One bulk write instead of a put per job (thousands of jobs re-score after a matcher change).
+    if (outdatedJobs.length) await db.jobs.bulkPut(outdatedJobs.map((oldJob) => {
       const refreshed = normalizeJob({ ...oldJob, track: undefined, region: undefined, jobType: undefined, eligibility: undefined, eligibilityNote: undefined, flags: undefined, payAnnualUsd: undefined, payPeriod: undefined });
-      await db.jobs.put({ ...refreshed, id: oldJob.id, sourceIds: oldJob.sourceIds?.length ? oldJob.sourceIds : [oldJob.sourceId] });
-    }
+      return { ...refreshed, id: oldJob.id, sourceIds: oldJob.sourceIds?.length ? oldJob.sourceIds : [oldJob.sourceId] };
+    }));
   });
 }
 

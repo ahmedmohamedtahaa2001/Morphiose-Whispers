@@ -17,7 +17,7 @@ import { clearAiCredential, getAiCredential, saveAiCredential } from '../../../s
 import { testGeminiConnection, GEMINI_MODEL } from '../../../src/features/ai/gemini';
 import { Button, Chip, Field, IconButton, Segmented, Select, Status, Switch } from '../ui/kit';
 import { emit, errorText, haptic, hostOf, pushBackHandler, relativeTime, toast } from '../ui/hooks';
-import { nudgesEnabled, runNewsRefresh, setNudgesEnabled } from '../platform/background';
+import { getSyncHours, nudgesEnabled, runNewsRefresh, setNudgesEnabled, setSyncHours, SYNC_CHOICES } from '../platform/background';
 import { exportTextFile, today } from '../platform/files';
 import { openExternal } from '../platform/links';
 
@@ -187,10 +187,15 @@ function FeedSection() {
   const [mode, setMode] = useState<'strict' | 'source_only'>('source_only');
   const [retention, setRetention] = useState(30);
   const [last, setLast] = useState<number>();
+  const [syncHours, setHours] = useState(1);
+  useEffect(() => { void getSyncHours().then(setHours); }, []);
   useEffect(() => { void db.settings.get('settings').then((settings) => { if (settings) { setMode(settings.topicMode); setRetention(settings.retentionDays); setLast(settings.newsLastSyncAt); } }); }, []);
   async function save() { const current = await db.settings.get('settings'); await db.settings.put({ id: 'settings', topicMode: mode, refreshMinutes: 1440, retentionDays: Math.max(1, retention), newsLastSyncAt: current?.newsLastSyncAt }); haptic.success(); toast('Feed settings saved.', { tone: 'ok' }); }
   return <>
-    <p>The feed reads from this phone’s local library. News syncs automatically when you open the app and 24 hours have passed; pull down on the feed to resync any time.</p>
+    <p>The feed reads from this phone’s local library. Each automatic sync only checks the sources that are likely to have something new (busy sites hourly, weekly newsletters less often) and pauses below 20% battery. Pull down on the feed to check every source now.</p>
+    <Select label="Auto-sync" value={syncHours} onChange={(event) => { const hours = Number(event.target.value); setHours(hours); void setSyncHours(hours).then(() => toast(hours ? `News syncs every ${hours === 1 ? 'hour' : `${hours} hours`}.` : 'Automatic sync is off — pull down on the feed to sync.', { tone: 'ok' })); }}>
+      {SYNC_CHOICES.map((hours) => <option key={hours} value={hours}>{hours === 0 ? 'Off — manual only (lightest)' : hours === 1 ? 'Every hour' : `Every ${hours} hours (lighter)`}</option>)}
+    </Select>
     <Select label="Topic matching" value={mode} onChange={(event) => setMode(event.target.value as 'strict' | 'source_only')}><option value="source_only">Source-only — show all feed items</option><option value="strict">Strict — only items matching your topics</option></Select>
     <Field label="Retention days" type="number" inputMode="numeric" min={1} value={retention} onChange={(event) => setRetention(Number(event.target.value))} />
     <p className="mono" style={{ fontSize: 12 }}>Last news sync: {last ? new Date(last).toLocaleString() : 'never'}</p>

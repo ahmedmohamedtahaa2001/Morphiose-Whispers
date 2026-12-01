@@ -5,13 +5,17 @@ import { updateArticleState } from '../../../../src/infra/storage/repositories';
 import { matchTopics } from '../../../../src/core/topics';
 import { suggestArticleTags, tagsMatch } from '../../../../src/features/tagging/keywords';
 import { recordBehaviorSignal } from '../../../../src/features/ranking/adaptive';
-import { diversifyArticles } from '../../../../src/features/ranking/diversify';
 import { orderSimilarArticles, recommendRelatedArticles } from '../../../../src/features/ranking/similarity';
-import { loadTasteProfile, personalizeFeed, type TasteProfile } from '../../../../src/features/ranking/taste';
+import { loadTasteProfile, type TasteProfile } from '../../../../src/features/ranking/taste';
+import { rankForYou, type Impression } from '../../../../src/features/ranking/foryou';
+import { trendingTags, type TrendingTag } from '../../../../src/features/ranking/trending';
+import { getImpressions } from '../../platform/impressions';
 import { searchArticleIds } from '../../../../src/features/search';
 import { emit, useBus } from '../../ui/hooks';
+import { listOfflineIds } from '../../platform/offline';
+import { articleTime } from './feedHooks';
 
-export type FeedFilter = 'all' | 'latest' | 'unread' | 'saved';
+export type FeedFilter = 'all' | 'latest' | 'unread' | 'saved' | 'offline';
 export type TimeFilter = 'all' | 'today' | 'week' | 'month';
 export type Focus = { articleId: string; mode: 'more' | 'less' };
 export type Filters = { source: string; topic: string; tag: string; time: TimeFilter };
@@ -40,6 +44,21 @@ export function useFeed() {
   // Serializes page loads: the scroll sentinel can fire before the first page lands.
   const inFlight = useRef<Promise<void> | null>(null);
   const [totalCount, setTotalCount] = useState(0);
+  // What "For you" ranks against, captured when the list loads — not live, so marking a card read
+  // or seeing it doesn't reshuffle the list under the reader. Refreshed on every full reload.
+  type RankSnapshot = { now: number; states: Record<string, ArticleState>; opened: Set<string>; impressions: Record<string, Impression> };
+  const [rankSnapshot, setRankSnapshot] = useState<RankSnapshot>(() => ({ now: Date.now(), states: {}, opened: new Set(), impressions: {} }));
+  const [trending, setTrending] = useState<TrendingTag[]>([]);
+  // Downloaded-for-offline articles may be older than the loaded pages: keep them loaded separately.
+  const [offlineArticles, setOfflineArticles] = useState<Article[]>([]);
+  const loadOffline = useCallback(async () => {
+    const ids = await listOfflineIds();
+    const [rows, rowStates] = await Promise.all([db.articles.bulkGet(ids), db.articleStates.bulkGet(ids)]);
+    setOfflineArticles(rows.filter((row): row is Article => Boolean(row)).map((article) => ({ ...article, tags: suggestArticleTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }) })));
+    setStates((current) => ({ ...current, ...Object.fromEntries(rowStates.filter((state): state is ArticleState => Boolean(state)).map((state) => [state.articleId, state])) }));
+  }, []);
+  useEffect(() => { void loadOffline(); }, [loadOffline]);
+  useBus('morphiose-offline-changed', () => void loadOffline());
 
   const load = useCallback(async (reset = true): Promise<void> => {
     if (inFlight.current) { await inFlight.current; if (!reset) return; }
@@ -50,6 +69,13 @@ export function useFeed() {
       const enabledTopics = nextTopics.filter((topic) => topic.enabled);
       const decorated = page.map((article) => ({ ...article, tags: suggestArticleTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }), matchedTopicIds: matchTopics(article.title, article.excerpt, enabledTopics, 'source_only').matchedTopicIds }));
       const pageStates = await db.articleStates.bulkGet(page.map((article) => article.id));
+      const pageStateMap = Object.fromEntries(pageStates.filter((state): state is ArticleState => Boolean(state)).map((state) => [state.articleId, state]));
+      if (reset) {
+        const [openedSignals, impressions] = await Promise.all([db.signals.where('kind').equals('opened').toArray(), getImpressions()]);
+        setRankSnapshot({ now: Date.now(), states: pageStateMap, opened: new Set(openedSignals.map((signal) => signal.articleId)), impressions });
+        // Trending needs a week of history beyond the first page; computed off the critical path.
+        void db.articles.where('fetchedAt').above(Date.now() - 10 * 86_400_000).toArray().then((recent) => setTrending(trendingTags(recent))).catch(() => undefined);
+      } else setRankSnapshot((current) => ({ ...current, states: { ...pageStateMap, ...current.states } }));
       setArticles((current) => { if (reset) return decorated; const seen = new Set(current.map((article) => article.id)); return [...current, ...decorated.filter((article) => !seen.has(article.id))]; });
       setStates((current) => ({ ...(reset ? {} : current), ...Object.fromEntries(pageStates.filter((state): state is ArticleState => Boolean(state)).map((state) => [state.articleId, state])) }));
       setSources(nextSources); setTopics(nextTopics); setTotalCount(count);
@@ -66,7 +92,13 @@ export function useFeed() {
   useEffect(() => { void loadTasteProfile().then(setTaste).catch(() => undefined); }, []);
   const tasteTimer = useRef<ReturnType<typeof setTimeout>>();
   useBus('signal-taste-changed', () => { clearTimeout(tasteTimer.current); tasteTimer.current = setTimeout(() => void loadTasteProfile().then(setTaste).catch(() => undefined), 250); });
-  useBus(['signal-refresh-complete', 'signal-sources-changed', 'signal-library-changed'], () => void load());
+  // While the reader is deep in the list, a background sync must not re-sort it under their finger:
+  // the reload waits (FeedScreen shows a "new signals" pill) until they tap it or return to the top.
+  const deferCheck = useRef<() => boolean>(() => false);
+  const [pending, setPending] = useState(false);
+  useBus('signal-refresh-complete', () => { if (deferCheck.current()) setPending(true); else void load(); });
+  useBus(['signal-sources-changed', 'signal-library-changed'], () => void load());
+  const applyPending = useCallback(() => { setPending(false); void load(); }, [load]);
   useBus<Focus>('signal-similarity-filter', (detail) => { setFocus(detail); setFilter('all'); setDisplay(STEP); });
   useBus<string>('signal-topic-filter', (topic) => { setFilters((current) => ({ ...current, topic })); setDisplay(STEP); });
   useBus<string>('signal-tag-filter', (tag) => { setFilters((current) => ({ ...current, tag })); setDisplay(STEP); });
@@ -75,12 +107,15 @@ export function useFeed() {
   useEffect(() => {
     let active = true;
     if (!query.trim()) { setSearchIds(undefined); return; }
-    setSearchIds(undefined);
-    void searchArticleIds(query, { sourceId: filters.source === 'all' ? undefined : filters.source, topicId: filters.topic === 'all' ? undefined : filters.topic }).then((ids) => { if (active) setSearchIds(ids); });
-    return () => { active = false; };
+    // Debounced: the index query ran on every keystroke. Previous results stay on screen meanwhile
+    // instead of flashing to "no matches".
+    const timer = setTimeout(() => {
+      void searchArticleIds(query, { sourceId: filters.source === 'all' ? undefined : filters.source, topicId: filters.topic === 'all' ? undefined : filters.topic }).then((ids) => { if (active) setSearchIds(ids); });
+    }, 220);
+    return () => { active = false; clearTimeout(timer); };
   }, [articles, query, filters.source, filters.topic]);
 
-  const baseOrdered = useMemo(() => filter === 'all' ? diversifyArticles(taste ? personalizeFeed(articles, taste) : [...articles].sort((a, b) => b.score - a.score || b.fetchedAt - a.fetchedAt)) : [...articles].sort((a, b) => b.fetchedAt - a.fetchedAt), [filter, articles, taste]);
+  const baseOrdered = useMemo(() => filter === 'offline' ? [...offlineArticles].sort((a, b) => b.fetchedAt - a.fetchedAt) : filter === 'all' ? rankForYou(articles, { profile: taste, ...rankSnapshot }) : [...articles].sort((a, b) => articleTime(b) - articleTime(a)), [filter, articles, taste, offlineArticles, rankSnapshot]);
   const anchor = focus ? articles.find((article) => article.id === focus.articleId) : undefined;
   const ordered = useMemo(() => anchor && filter === 'all' ? orderSimilarArticles(baseOrdered, anchor, focus?.mode) : baseOrdered, [anchor, filter, baseOrdered, focus?.mode]);
 
@@ -89,14 +124,15 @@ export function useFeed() {
     const cutoff = filters.time === 'today' ? new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() : filters.time === 'week' ? Date.now() - 7 * 86_400_000 : filters.time === 'month' ? new Date(now.getFullYear(), now.getMonth(), 1).getTime() : undefined;
     return ordered.filter((article) => {
       const state = states[article.id];
-      if (state?.state === 'hidden') return false;
+      if (state?.state === 'hidden' && filter !== 'offline') return false;
       if (filter === 'saved' && !state?.saved) return false;
       if (filter === 'unread' && state?.state === 'read') return false;
       if (filters.source !== 'all' && !article.sourceIds.includes(filters.source)) return false;
       if (filters.topic !== 'all' && !article.matchedTopicIds.includes(filters.topic)) return false;
       if (filters.tag !== 'all' && !article.tags?.some((tag) => tagsMatch(tag, filters.tag))) return false;
       if (cutoff !== undefined && (article.publishedAt ?? article.fetchedAt) < cutoff) return false;
-      if (query.trim() && !(searchIds?.has(article.id) ?? false)) return false;
+      // Results still on their way (debounce): keep showing the current list instead of flashing "no matches".
+      if (query.trim() && searchIds && !searchIds.has(article.id)) return false;
       return !article.clusterId || article.isClusterPrimary !== false;
     });
   }, [ordered, states, filter, filters, query, searchIds]);
@@ -136,6 +172,23 @@ export function useFeed() {
     emit('signal-state-changed');
   }
 
+  /**
+   * Marks a batch read (e.g. everything currently shown). Deliberately records no per-article
+   * "read" learning signal: a bulk clear says nothing about taste. Returns an undo.
+   */
+  async function markAllRead(ids: string[]): Promise<() => Promise<void>> {
+    const before = Object.fromEntries(ids.map((id) => [id, states[id]?.state ?? 'unread'] as const));
+    const targets = ids.filter((id) => before[id] !== 'read');
+    setStates((current) => ({ ...current, ...Object.fromEntries(targets.map((id) => [id, { ...(current[id] ?? { articleId: id, saved: false, lastUpdatedAt: 0 }), state: 'read' as const, lastUpdatedAt: Date.now() }])) }));
+    await Promise.all(targets.map((id) => updateArticleState(id, { state: 'read' })));
+    emit('signal-state-changed');
+    return async () => {
+      setStates((current) => ({ ...current, ...Object.fromEntries(targets.map((id) => [id, { ...current[id]!, state: before[id]!, lastUpdatedAt: Date.now() }])) }));
+      await Promise.all(targets.map((id) => updateArticleState(id, { state: before[id]! })));
+      emit('signal-state-changed');
+    };
+  }
+
   async function undoHide() {
     if (!lastHidden) return;
     await changeState(lastHidden, { state: 'unread' });
@@ -144,9 +197,9 @@ export function useFeed() {
 
   const activeFilters = (filters.source !== 'all' ? 1 : 0) + (filters.topic !== 'all' ? 1 : 0) + (filters.tag !== 'all' ? 1 : 0) + (filters.time !== 'all' ? 1 : 0);
   return {
-    articles, states, sources, topics, sourceNames, topicNames, loading, error, filter, setFilter, filters, setFilters, query, setQuery,
-    focus, setFocus, anchor, related, visible, rendered: visible.slice(0, display), counts, totalCount, more, changeState, undoHide, lastHidden,
-    reload: () => load(), activeFilters, canLoadMore: display < visible.length || hasMore.current,
+    articles, states, offlineArticles, trending, sources, topics, sourceNames, topicNames, loading, error, filter, setFilter, filters, setFilters, query, setQuery,
+    focus, setFocus, anchor, related, visible, rendered: visible.slice(0, display), counts, totalCount, more, changeState, undoHide, lastHidden, markAllRead,
+    reload: () => load(), pending, applyPending, deferCheck, activeFilters, canLoadMore: display < visible.length || hasMore.current,
   };
 }
 

@@ -1,7 +1,8 @@
 import { engagementType, parsePay, redFlags, remoteEligibility, toUsd, type RankedJob } from './opportunity-intel';
 import type { Job, OpportunityJobType, OpportunityRegion, OpportunitySettings, OpportunityTrack, OpportunityWorkMode } from '../infra/storage/types';
 
-export const MATCHING_VERSION = 4;
+// 5: recruitment-fraud red flags (sensitive info, cheque scam, personal email) — re-scores stored jobs once.
+export const MATCHING_VERSION = 5;
 export type OpportunityView = OpportunityRegion | 'radar';
 export type JobDraft = Omit<Job, 'id' | 'sourceIds' | 'track' | 'region' | 'workMode' | 'jobType' | 'tags' | 'matchScore' | 'matchReasons' | 'dedupeKey'> & {
   track?: OpportunityTrack[]; region?: OpportunityRegion; workMode?: OpportunityWorkMode; jobType?: OpportunityJobType; tags?: string[];
@@ -34,11 +35,24 @@ export function buildOpportunitySearchQuery(track?: OpportunityTrack, region?: O
 export function normalizeJobText(value: string): string {
   return value.normalize('NFKD').replace(/[\u0300-\u036f\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLocaleLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}+#]+/gu, ' ').trim().replace(/\s+/g, ' ');
 }
-function hasPhrase(haystack: string, phrase: string): boolean { return ` ${normalizeJobText(haystack)} `.includes(` ${normalizeJobText(phrase)} `); }
+// Matching runs hundreds of phrase checks per job (skill groups, tracks, Egyptian place names). Each
+// check used to re-normalize the whole text — the slowest part of scoring. Now the text is normalized
+// once per job (`phraseIndex`) and each phrase once per app run (`phraseKey`); results are identical.
+const phraseKeys = new Map<string, string>();
+function phraseKey(phrase: string): string {
+  let key = phraseKeys.get(phrase);
+  if (key === undefined) { key = ` ${normalizeJobText(phrase)} `; phraseKeys.set(phrase, key); }
+  return key;
+}
+export function phraseIndex(text: string): (phrase: string) => boolean {
+  const haystack = ` ${normalizeJobText(text)} `;
+  return (phrase) => haystack.includes(phraseKey(phrase));
+}
+function hasPhrase(haystack: string, phrase: string): boolean { return phraseIndex(haystack)(phrase); }
 
 export function classifyJobTrack(title: string, snippet = '', tags: string[] = []): OpportunityTrack[] {
-  const text = `${title} ${snippet} ${tags.join(' ')}`;
-  return (Object.keys(TRACK_TERMS) as OpportunityTrack[]).filter((track) => TRACK_TERMS[track].some((term) => hasPhrase(text, term)));
+  const has = phraseIndex(`${title} ${snippet} ${tags.join(' ')}`);
+  return (Object.keys(TRACK_TERMS) as OpportunityTrack[]).filter((track) => TRACK_TERMS[track].some((term) => has(term)));
 }
 
 export function inferJobType(title: string, snippet = ''): OpportunityJobType {
@@ -54,9 +68,10 @@ const EGYPT_LOCATION_ALIASES = ['egypt', 'egyptian', 'مصر', 'cairo', 'cairo g
 
 function inferCountry(location: string): string | undefined {
   const text = normalizeJobText(location);
-  if (EGYPT_LOCATION_ALIASES.some((alias) => hasPhrase(text, alias))) return 'Egypt';
+  const has = phraseIndex(text);
+  if (EGYPT_LOCATION_ALIASES.some((alias) => has(alias))) return 'Egypt';
   const countries: Array<[string, string]> = [['egypt', 'Egypt'], ['uae', 'United Arab Emirates'], ['united arab emirates', 'United Arab Emirates'], ['emirates', 'United Arab Emirates'], ['saudi arabia', 'Saudi Arabia'], ['ksa', 'Saudi Arabia'], ['qatar', 'Qatar'], ['kuwait', 'Kuwait'], ['bahrain', 'Bahrain'], ['oman', 'Oman'], ['jordan', 'Jordan'], ['morocco', 'Morocco'], ['tunisia', 'Tunisia'], ['lebanon', 'Lebanon'], ['united states', 'United States'], ['usa', 'United States'], ['us', 'United States'], ['canada', 'Canada'], ['united kingdom', 'United Kingdom'], ['uk', 'United Kingdom'], ['germany', 'Germany'], ['australia', 'Australia'], ['india', 'India'], ['spain', 'Spain'], ['france', 'France'], ['netherlands', 'Netherlands'], ['ireland', 'Ireland'], ['singapore', 'Singapore'], ['worldwide', 'Worldwide'], ['anywhere', 'Worldwide']];
-  return countries.find(([needle]) => hasPhrase(text, needle))?.[1];
+  return countries.find(([needle]) => has(needle))?.[1];
 }
 
 export function inferWorkMode(location: string, snippet = ''): OpportunityWorkMode {
@@ -69,9 +84,10 @@ export function inferWorkMode(location: string, snippet = ''): OpportunityWorkMo
 
 export function inferOpportunityRegion(location: string, country = '', workMode: OpportunityWorkMode = 'unknown'): OpportunityRegion {
   const text = normalizeJobText(`${location} ${country}`);
-  if (EGYPT_LOCATION_ALIASES.some((place) => hasPhrase(text, place))) return 'egypt';
-  if (['mena', 'middle east', 'north africa', 'gulf', 'ksa', 'uae', 'emirates', 'dubai', 'abu dhabi', 'saudi', 'riyadh', 'jeddah', 'qatar', 'doha', 'kuwait', 'bahrain', 'oman', 'jordan', 'amman', 'morocco', 'casablanca', 'tunisia', 'lebanon'].some((place) => hasPhrase(text, place))) return 'mena';
-  if (workMode === 'remote' || ['worldwide', 'anywhere', 'global', 'remote'].some((place) => hasPhrase(text, place))) return 'remote';
+  const has = phraseIndex(text);
+  if (EGYPT_LOCATION_ALIASES.some((place) => has(place))) return 'egypt';
+  if (['mena', 'middle east', 'north africa', 'gulf', 'ksa', 'uae', 'emirates', 'dubai', 'abu dhabi', 'saudi', 'riyadh', 'jeddah', 'qatar', 'doha', 'kuwait', 'bahrain', 'oman', 'jordan', 'amman', 'morocco', 'casablanca', 'tunisia', 'lebanon'].some((place) => has(place))) return 'mena';
+  if (workMode === 'remote' || ['worldwide', 'anywhere', 'global', 'remote'].some((place) => has(place))) return 'remote';
   return 'other';
 }
 
@@ -94,14 +110,14 @@ const SKILL_GROUPS: Array<{ name: string; terms: string[]; weight: number }> = [
 
 /** Deterministic, explainable fit score; no model/API calls or hidden ranking. */
 export function scoreJobMatch(job: Pick<Job, 'title' | 'snippet' | 'tags' | 'track'> & Partial<Pick<Job, 'region' | 'workMode' | 'eligibility' | 'eligibilityNote' | 'jobType' | 'flags' | 'payAnnualUsd' | 'payPeriod' | 'salaryMin' | 'salaryMax' | 'salaryCurrency'>>): { score: number; raw: number; reasons: string[] } {
-  const title = normalizeJobText(job.title);
-  const detail = normalizeJobText(`${job.snippet ?? ''} ${job.tags.join(' ')}`);
+  const inTitle = phraseIndex(job.title);
+  const inDetail = phraseIndex(`${job.snippet ?? ''} ${job.tags.join(' ')}`);
   const reasons: string[] = [];
   let skillPoints = 0;
   let availableSkillWeight = 0;
   for (const group of SKILL_GROUPS) {
-    const titleHit = group.terms.some((term) => hasPhrase(title, term));
-    const detailHit = group.terms.some((term) => hasPhrase(detail, term));
+    const titleHit = group.terms.some(inTitle);
+    const detailHit = group.terms.some(inDetail);
     if (!titleHit && !detailHit) continue;
     availableSkillWeight += group.weight;
     skillPoints += group.weight * (titleHit ? 1 : 0.62);
@@ -141,7 +157,7 @@ export function scoreJobMatch(job: Pick<Job, 'title' | 'snippet' | 'tags' | 'tra
   const flagPenalty = redFlags(`${job.title} ${job.snippet ?? ''}`).penalty;
   // Relevance gate: the *role* must be on-profile. A skill buried in the description of
   // an analyst/compliance/sales/backend role is context, not a fit.
-  const titleRelevant = SKILL_GROUPS.some((group) => group.terms.some((term) => hasPhrase(title, term))) || titleTracks.length > 0;
+  const titleRelevant = SKILL_GROUPS.some((group) => group.terms.some(inTitle)) || titleTracks.length > 0;
   const offStack = /\b(java|golang|go developer|rust|c\+\+|c#|\.net|dotnet|php|ruby|scala|kotlin|ios|android|swift|sre|site reliability|devops|data engineer|ml engineer|machine learning engineer|embedded|firmware|mainframe|cobol|sap|salesforce developer)\b/i.test(job.title) && !/\b(react|frontend|front end|front-end|shopify|javascript|typescript|full ?stack)\b/i.test(job.title);
   const genericEngineering = /\b(software|engineer|developer|programmer|swe|web)\b/i.test(job.title) && !/\b(qa|quality assurance|test automation|tester)\b/i.test(job.title);
   let gate = 0;
@@ -223,14 +239,18 @@ export function filterAndSortJobs<T extends Job>(jobs: T[], settings: Opportunit
   const cutoff = settings.postedWithin === 'all' ? undefined : now - dayWindow * 24 * 60 * 60 * 1000;
   const searchFields = (job: Job) => `${job.title} ${job.company} ${job.location} ${job.country ?? ''} ${job.snippet ?? ''} ${job.tags.join(' ')}`;
   const hideRestricted = settings.hideRestricted !== false;
+  const keywordsInUse = settings.ignoredKeywords.length + settings.excludeKeywords.length + settings.includeKeywords.length > 0;
+  const keywordsAllow = (job: Job) => {
+    if (!keywordsInUse) return true;
+    const has = phraseIndex(searchFields(job));
+    return !settings.ignoredKeywords.some(has) && !settings.excludeKeywords.some(has) && (settings.includeKeywords.length === 0 || settings.includeKeywords.some(has));
+  };
   const filtered = jobs.filter((job) => (region === 'radar' ? isRadarJob(job) : job.region === region) && !(hideRestricted && job.eligibility === 'restricted') && (settings.selectedTracks.length === 0 || job.track.some((track) => settings.selectedTracks.includes(track))) &&
     (settings.jobType === 'all' || job.jobType === settings.jobType) && job.matchScore >= settings.minScore &&
     (!settings.minSalary || (job.salaryMin ?? job.salaryMax ?? 0) >= settings.minSalary) && (settings.country === 'all' || matchesCountry(job, settings.country)) &&
     (settings.workMode === 'all' || job.workMode === settings.workMode) && (cutoff === undefined || (job.postedAt ?? job.fetchedAt) >= cutoff) &&
     !settings.ignoredCompanies.some((company) => normalizeJobText(company) === normalizeJobText(job.company)) &&
-    !settings.ignoredKeywords.some((keyword) => hasPhrase(searchFields(job), keyword)) &&
-    !settings.excludeKeywords.some((keyword) => hasPhrase(searchFields(job), keyword)) &&
-    (settings.includeKeywords.length === 0 || settings.includeKeywords.some((keyword) => hasPhrase(searchFields(job), keyword))));
+    keywordsAllow(job));
   const rank = (job: T) => (job as unknown as Partial<RankedJob>).rankScore ?? job.matchScore;
   // Salary sort compares rough annual USD so "$40/hr" and "€70k" are comparable; unknown pay sorts last.
   const pay = (job: T) => job.payAnnualUsd ?? ((job.salaryCurrency ?? 'USD') === 'USD' && job.payPeriod !== 'project' ? (job.salaryMax ?? job.salaryMin ?? 0) : 0);

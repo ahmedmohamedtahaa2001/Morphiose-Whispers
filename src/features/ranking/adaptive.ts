@@ -19,6 +19,25 @@ export async function recordBehaviorSignal(articleId: string, kind: BehaviorSign
   }
 }
 
+export function dwellBucket(seconds: number): number {
+  return seconds < 15 ? 0 : seconds < 60 ? 1 : seconds < 180 ? 2 : 3;
+}
+
+/**
+ * Records how long an article was actually read, on its existing "opened" signal (the open itself is
+ * not counted again). Only ever raises the bucket, so a quick re-open never erases a long read.
+ */
+export async function recordDwell(articleId: string, seconds: number): Promise<void> {
+  const bucket = dwellBucket(seconds);
+  const id = `${articleId}:opened`;
+  const current = await db.signals.get(id);
+  if (current && (current.dwellBucket ?? 0) >= bucket) return;
+  if (!current && bucket === 0) return;
+  await db.signals.put({ id, articleId, kind: 'opened', count: current?.count ?? 1, dwellBucket: bucket, updatedAt: Date.now() });
+  invalidateTasteProfile();
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('signal-taste-changed'));
+}
+
 function affinityFromSignals(signals: BehaviorSignal[]): number {
   const positive = signals.filter((signal) => signal.kind === 'saved' || signal.kind === 'more_like_this').reduce((sum, signal) => sum + signal.count, 0);
   const negative = signals.filter((signal) => signal.kind === 'hidden' || signal.kind === 'less_like_this').reduce((sum, signal) => sum + signal.count, 0);

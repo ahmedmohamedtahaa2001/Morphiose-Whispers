@@ -22,6 +22,14 @@ export function applyPerformanceMode(): void {
   };
   update();
   window.matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', update);
+  // While any list scrolls, pause the decorative background loops: otherwise every frame repaints
+  // the blurred glows and everything composited above them. One capture listener covers every scroller.
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  window.addEventListener('scroll', () => {
+    if (!idle) root.classList.add('is-scrolling');
+    clearTimeout(idle);
+    idle = setTimeout(() => { idle = undefined; root.classList.remove('is-scrolling'); }, 180);
+  }, { capture: true, passive: true });
 }
 
 /* ── One shared IntersectionObserver for every reveal on screen ── */

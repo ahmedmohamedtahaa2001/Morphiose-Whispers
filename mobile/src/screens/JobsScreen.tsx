@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, Bookmark, BriefcaseBusiness, CircleDollarSign, Clock3, Copy, Download, ExternalLink, MapPin, Plus, Radio, RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, BellRing, Bookmark, BriefcaseBusiness, CircleDollarSign, Clock3, Copy, Download, ExternalLink, MapPin, Plus, Radio, RefreshCw, Search, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { Clipboard } from '@capacitor/clipboard';
 import { buildOpportunitySearchQuery, filterAndSortJobs, normalizeJobText, type OpportunityView } from '../../../src/core/jobs';
-import { formatPay, learnJobPreferences, rankJobs, type RankedJob } from '../../../src/core/opportunity-intel';
+import { formatPay, learnJobPreferences, postedLabel, rankJobs, type RankedJob } from '../../../src/core/opportunity-intel';
 import { db } from '../../../src/infra/storage/db';
 import type { CommunityLink, Job, JobSource, JobState, OpportunityJobType, OpportunitySettings, OpportunityTrack, QuickSearchLink } from '../../../src/infra/storage/types';
 import { addManualJobFeed, ensureOpportunityDefaults, recommendedSources } from '../../../src/features/opportunities/service';
@@ -13,7 +13,7 @@ import { getNotionConfig } from '../../../src/integrations/notion/credentials';
 import { Button, Card, Chip, Empty, Field, IconButton, Ring, SectionHeader, Segmented, Select, Sheet, Switch, TextArea } from '../ui/kit';
 import { Scene, TopBar, usePullToRefresh } from '../ui/chrome';
 import { MaskedLines, reveal } from '../ui/motion';
-import { errorText, haptic, hostOf, toast, useBus } from '../ui/hooks';
+import { errorText, haptic, hostOf, pendingRoute, toast, useBus } from '../ui/hooks';
 import { runOpportunityRefresh } from '../platform/background';
 import { openExternal } from '../platform/links';
 import { exportTextFile, today } from '../platform/files';
@@ -22,11 +22,13 @@ const REGIONS: Array<{ id: OpportunityView; label: string }> = [{ id: 'radar', l
 const TRACKS: Array<{ id: OpportunityTrack; label: string }> = [{ id: 'shopify', label: 'Shopify' }, { id: 'media_buying', label: 'Media buying' }, { id: 'vibe_coding', label: 'AI builder' }, { id: 'other_dev', label: 'Other dev' }];
 const JOB_TYPES: Array<{ id: OpportunityJobType | 'all'; label: string }> = [{ id: 'all', label: 'All' }, { id: 'freelance', label: 'Freelance' }, { id: 'contract', label: 'Contract' }, { id: 'full_time', label: 'Full-time' }, { id: 'part_time', label: 'Part-time' }];
 const STATUSES: JobState['status'][] = ['new', 'saved', 'applied', 'interview', 'offer', 'rejected', 'ignored'];
-type View = 'matches' | 'sources' | 'search' | 'toolkit';
+type View = 'matches' | 'pipeline' | 'sources' | 'search' | 'toolkit';
+const PIPELINE: JobState['status'][] = ['interview', 'offer', 'applied', 'saved'];
+const FOLLOW_UP_DAYS = 7;
 const byId = <T extends { id: string }>(items: T[], id: string, patch: Partial<T>) => items.map((item) => item.id === id ? { ...item, ...patch } : item);
 const safeUrl = (value: string) => { try { return /^https?:$/.test(new URL(value).protocol); } catch { return false; } };
 const renderSearchLink = (link: QuickSearchLink) => link.template.replaceAll('{query}', encodeURIComponent(buildOpportunitySearchQuery(link.track, link.region))).replaceAll('{location}', encodeURIComponent(link.region === 'egypt' ? 'Egypt' : link.region === 'mena' ? 'Middle East' : 'Remote'));
-const posted = (job: Job) => { if (!job.postedAt) return 'Date not listed'; const days = Math.max(0, Math.floor((Date.now() - job.postedAt) / 86_400_000)); return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : `${days}d ago`; };
+const posted = (job: Job) => postedLabel(job).text;
 const pay = (job: Job) => !job.salaryMin && !job.salaryMax ? undefined : job.payPeriod ? formatPay({ min: job.salaryMin, max: job.salaryMax, currency: job.salaryCurrency ?? 'USD', period: job.payPeriod }) : `${job.salaryCurrency ?? ''} ${job.salaryMin?.toLocaleString() ?? ''}${job.salaryMax ? `–${job.salaryMax.toLocaleString()}` : '+'}`;
 
 export function JobsScreen({ active }: { active: boolean }) {
@@ -43,12 +45,17 @@ export function JobsScreen({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const [openJob, setOpenJob] = useState<string>();
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // The learned ranking uses the states as of the last load: opening a job's details (a learning
+  // signal) must not reshuffle the list behind it.
+  const [learnStates, setLearnStates] = useState<JobState[]>([]);
+  useEffect(() => { if (pendingRoute.jobsView) { setView(pendingRoute.jobsView as View); pendingRoute.jobsView = undefined; } }, []);
+  useBus<string>('morphiose-jobs-view', (next) => { if (next) { setView(next as View); pendingRoute.jobsView = undefined; } });
 
   const load = useCallback(async () => {
     try {
       await ensureOpportunityDefaults();
       const [nextJobs, nextStates, nextSources, saved] = await Promise.all([db.jobs.orderBy('matchScore').reverse().toArray(), db.jobStates.toArray(), db.jobSources.toArray(), db.opportunitySettings.get('opportunities')]);
-      setJobs(nextJobs); setStates(Object.fromEntries(nextStates.map((state) => [state.jobId, state]))); setSources(nextSources); setSettings(saved ?? defaultOpportunitySettings());
+      setJobs(nextJobs); setStates(Object.fromEntries(nextStates.map((state) => [state.jobId, state]))); setLearnStates(nextStates); setSources(nextSources); setSettings(saved ?? defaultOpportunitySettings());
     } catch (error) { toast(errorText(error, 'Could not load your local opportunities.'), { tone: 'error' }); }
     finally { setLoading(false); }
   }, []);
@@ -77,7 +84,24 @@ export function JobsScreen({ active }: { active: boolean }) {
     finally { setBusy(false); }
   }
   const pull = usePullToRefresh(scroller, refresh, busy);
-  async function setJobStatus(jobId: string, patch: Partial<JobState>) { const next = { ...(states[jobId] ?? { jobId, status: 'new' as const, updatedAt: Date.now() }), ...patch, updatedAt: Date.now() }; await db.jobStates.put(next); setStates((current) => ({ ...current, [jobId]: next })); }
+  async function setJobStatus(jobId: string, patch: Partial<JobState>) {
+    const previous = (await db.jobStates.get(jobId)) ?? states[jobId];
+    // Applying starts the clock: a follow-up a week later is the usual nudge, unless one is already set.
+    const autoFollowUp = patch.status === 'applied' && previous?.status !== 'applied' && !previous?.followUpAt && patch.followUpAt === undefined;
+    const followUpAt = autoFollowUp ? (() => { const date = new Date(Date.now() + FOLLOW_UP_DAYS * 86_400_000); date.setHours(10, 0, 0, 0); return date.getTime(); })() : undefined;
+    const next = { ...(previous ?? { jobId, status: 'new' as const, updatedAt: Date.now() }), ...patch, ...(followUpAt ? { followUpAt } : {}), updatedAt: Date.now() };
+    await db.jobStates.put(next);
+    setStates((current) => ({ ...current, [jobId]: next }));
+    if (followUpAt) toast(`Applied ✓ — we’ll remind you to follow up on ${new Date(followUpAt).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}.`, { tone: 'ok', action: { label: 'Pipeline', run: () => { setOpenJob(undefined); setView('pipeline'); } } });
+    if (patch.status !== undefined || patch.followUpAt !== undefined || followUpAt) window.dispatchEvent(new Event('signal-reminders-changed'));
+  }
+  /** Implicit interest (a light learning signal). Leaves `updatedAt` alone: that dates the pipeline status. */
+  async function trackJob(jobId: string, kind: 'view' | 'listing') {
+    const current = (await db.jobStates.get(jobId)) ?? { jobId, status: 'new' as const, updatedAt: Date.now() };
+    const next: JobState = { ...current, ...(kind === 'view' ? { views: (current.views ?? 0) + 1 } : { listingOpens: (current.listingOpens ?? 0) + 1 }), lastViewedAt: Date.now() };
+    await db.jobStates.put(next);
+    setStates((all) => ({ ...all, [jobId]: next }));
+  }
   async function exportToNotion(job: Job) {
     try {
       const config = await getNotionConfig();
@@ -98,7 +122,8 @@ export function JobsScreen({ active }: { active: boolean }) {
     void refresh();
   }
 
-  const ranked = useMemo(() => rankJobs(jobs, learnJobPreferences(jobs, Object.values(states)), Date.now()), [jobs, states]);
+  const ranked = useMemo(() => rankJobs(jobs, learnJobPreferences(jobs, learnStates), Date.now()), [jobs, learnStates]);
+  const pipelineJobs = useMemo(() => ranked.filter((job) => PIPELINE.includes(states[job.id]?.status ?? 'new')), [ranked, states]);
   const visible = useMemo(() => filterAndSortJobs(ranked, settings, region).filter((job) => states[job.id]?.status !== 'ignored' && (!query || normalizeJobText(`${job.title} ${job.company} ${job.location} ${job.country ?? ''} ${job.snippet ?? ''} ${job.tags.join(' ')}`).includes(normalizeJobText(query)))), [ranked, settings, region, query, states]);
   const fresh = jobs.filter((job) => job.matchScore >= 70 && job.eligibility !== 'restricted' && !job.flags?.length && job.fetchedAt > visitCutoff && (states[job.id]?.status ?? 'new') === 'new').length;
   const enabledCount = sources.filter((source) => source.enabled).length;
@@ -114,7 +139,7 @@ export function JobsScreen({ active }: { active: boolean }) {
       <h1 className="scene-title"><MaskedLines lines={['Find your']} /><span className="accent"><MaskedLines lines={['next move.']} delay={120} /></span></h1>
       <div className="scene-stats"><span className="stat-pill"><b>{fresh}</b> new high matches</span><span className="stat-pill"><Radio size={12} /><b>{enabledCount}</b> sources</span>{pipeline > 0 && <span className="stat-pill"><b>{pipeline}</b> in pipeline</span>}</div>
     </Scene>
-    <div className="subnav"><Segmented<View> label="Opportunities section" value={view} onChange={setView} options={[{ id: 'matches', label: 'Matches', count: visible.length }, { id: 'sources', label: 'Sources', count: enabledCount }, { id: 'search', label: 'Search' }, { id: 'toolkit', label: 'Toolkit' }]} /></div>
+    <div className="subnav"><Segmented<View> label="Opportunities section" value={view} onChange={setView} options={[{ id: 'matches', label: 'Matches', count: visible.length }, { id: 'pipeline', label: 'Pipeline', count: pipelineJobs.length || undefined }, { id: 'sources', label: 'Sources' }, { id: 'search', label: 'Search' }, { id: 'toolkit', label: 'Tools' }]} /></div>
 
     <div className="screen-pad stack">
       {view === 'matches' && <>
@@ -122,48 +147,52 @@ export function JobsScreen({ active }: { active: boolean }) {
         <div className="chip-scroller">{TRACKS.map((track) => <Chip key={track.id} tone="violet" active={settings.selectedTracks.includes(track.id)} onClick={() => void saveSettings({ selectedTracks: settings.selectedTracks.includes(track.id) ? settings.selectedTracks.filter((item) => item !== track.id) : [...settings.selectedTracks, track.id] })}>{track.label}</Chip>)}</div>
         <div className="row"><label className="search-field grow"><Search size={16} aria-hidden="true" /><input className="input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Titles, companies, skills…" aria-label="Search opportunities" /></label><IconButton label="Match filters" badge={filterCount || undefined} onClick={() => setFiltersOpen(true)}><SlidersHorizontal size={18} /></IconButton></div>
         {loading ? [0, 1].map((index) => <div key={index} className="skeleton" style={{ height: 190 }} />)
-          : visible.length ? visible.slice(0, 120).map((job, index) => <JobCard key={job.id} job={job} state={states[job.id]} index={index} onOpen={() => setOpenJob(job.id)} onSave={() => { haptic.tap(); void setJobStatus(job.id, { status: states[job.id]?.status === 'saved' ? 'new' : 'saved' }); }} />)
+          : visible.length ? visible.slice(0, 120).map((job, index) => <JobCard key={job.id} job={job} state={states[job.id]} index={index} onOpen={() => { setOpenJob(job.id); void trackJob(job.id, 'view'); }} onListing={() => void trackJob(job.id, 'listing')} onSave={() => { haptic.tap(); void setJobStatus(job.id, { status: states[job.id]?.status === 'saved' ? 'new' : 'saved' }); }} />)
           : <Card><Empty icon={<BriefcaseBusiness size={24} />} title={sources.some((source) => source.enabled && source.lastError) ? 'Sources need a check' : 'No matches yet'} body={recommendedSources(sources).length ? 'Turn on the remote & freelance pack: job boards with location data plus freelance marketplaces and hiring boards.' : 'Broaden your filters, or pull down to refresh your sources.'}>{recommendedSources(sources).length > 0 && <Button icon={<Sparkles size={15} />} onClick={() => void enableRecommended()}>Enable pack ({recommendedSources(sources).length})</Button>}<Button tone="glass" onClick={() => setView('sources')}>Manage sources</Button></Empty></Card>}
         {visible.length > 120 && <p className="feed-sentinel">Showing the top 120 · refine filters to see more</p>}
       </>}
+      {view === 'pipeline' && <PipelinePanel jobs={pipelineJobs} states={states} onOpen={(id) => { setOpenJob(id); void trackJob(id, 'view'); }} onBrowse={() => setView('matches')} />}
       {view === 'sources' && <SourcesPanel sources={sources} reload={load} onPack={() => void enableRecommended()} />}
       {view === 'search' && <SearchPanel settings={settings} save={saveSettings} />}
       {view === 'toolkit' && <ToolkitPanel settings={settings} save={saveSettings} reload={load} />}
     </div>
 
     <JobFilters open={filtersOpen} onClose={() => setFiltersOpen(false)} settings={settings} save={saveSettings} count={visible.length} />
-    <JobSheet job={opened} state={opened ? states[opened.id] : undefined} onClose={() => setOpenJob(undefined)} onStatus={setJobStatus} onExport={exportToNotion} onIgnore={async (company) => { await saveSettings({ ignoredCompanies: [...new Set([...settings.ignoredCompanies, company])] }); setOpenJob(undefined); toast(`${company} hidden from future matches.`); }} snippets={settings.proposalSnippets} />
+    <JobSheet job={opened} state={opened ? states[opened.id] : undefined} onListing={(id) => void trackJob(id, 'listing')} onClose={() => setOpenJob(undefined)} onStatus={setJobStatus} onExport={exportToNotion} onIgnore={async (company) => { await saveSettings({ ignoredCompanies: [...new Set([...settings.ignoredCompanies, company])] }); setOpenJob(undefined); toast(`${company} hidden from future matches.`); }} snippets={settings.proposalSnippets} />
   </div>;
 }
 
-function JobCard({ job, state, index, onOpen, onSave }: { job: Job & Partial<RankedJob>; state?: JobState; index: number; onOpen: () => void; onSave: () => void }) {
+function JobCard({ job, state, index, onOpen, onSave, onListing }: { job: Job & Partial<RankedJob>; state?: JobState; index: number; onOpen: () => void; onSave: () => void; onListing: () => void }) {
   const salary = pay(job);
   return <article ref={reveal} className="glass-card job reveal" style={{ '--rd': `${Math.min(index, 4) * 60}ms` } as React.CSSProperties} onClick={onOpen} aria-label={`${job.title} at ${job.company}`}>
     <div className="job-top">
       <div className="grow"><span className="eyebrow" style={{ color: 'var(--muted)' }}>{job.sourceName}</span><h3 className="job-title" dir="auto" style={{ marginTop: 4 }}>{job.title}</h3><p className="job-company" dir="auto">{job.company}</p></div>
       <Ring value={job.matchScore} label={`${job.matchScore}% match`} tone={job.matchScore >= 70 ? 'signal' : job.matchScore >= 45 ? 'amber' : 'rose'} />
     </div>
-    <div className="meta-row"><span><MapPin size={13} />{job.location}</span><span><Clock3 size={13} />{posted(job)}</span>{salary && <span><CircleDollarSign size={13} />{salary}</span>}</div>
+    <div className="meta-row"><span><MapPin size={13} />{job.location}</span><span className={postedLabel(job).fresh ? 'is-fresh' : undefined}><Clock3 size={13} />{posted(job)}</span>{salary && <span><CircleDollarSign size={13} />{salary}</span>}</div>
     <div className="row wrap" style={{ gap: 6 }}><Chip tone="signal">{job.workMode}</Chip><Chip>{job.jobType.replace('_', '-')}</Chip>{job.track.slice(0, 2).map((track) => <Chip key={track} tone="violet">{TRACKS.find((item) => item.id === track)?.label ?? track}</Chip>)}</div>
     {job.eligibility === 'restricted' ? <div className="banner bad"><ShieldAlert size={14} />Not open to you · {job.eligibilityNote}</div> : job.flags?.length ? <div className="banner warn"><AlertTriangle size={14} />Be careful: {job.flags.join(' · ')}</div> : job.eligibility === 'worldwide' ? <div className="banner ok"><ShieldCheck size={14} />Open worldwide</div> : null}
     <div className="row" onClick={(event) => event.stopPropagation()}>
       <span className="grow muted" style={{ fontSize: 12 }}>{state && state.status !== 'new' ? `Status · ${state.status}` : ''}</span>
       <button type="button" className={`mini-action ${state?.status === 'saved' ? 'is-on' : ''}`} aria-label={state?.status === 'saved' ? 'Unsave' : 'Save'} onClick={onSave}><Bookmark size={18} /></button>
-      <button type="button" className="mini-action" aria-label="Open listing" onClick={() => void openExternal(job.url)}><ExternalLink size={18} /></button>
+      <button type="button" className="mini-action" aria-label="Open listing" onClick={() => { onListing(); void openExternal(job.url); }}><ExternalLink size={18} /></button>
     </div>
   </article>;
 }
 
-function JobSheet({ job, state, onClose, onStatus, onExport, onIgnore, snippets }: { job?: Job & Partial<RankedJob>; state?: JobState; onClose: () => void; onStatus: (id: string, patch: Partial<JobState>) => Promise<void>; onExport: (job: Job) => Promise<void>; onIgnore: (company: string) => Promise<void>; snippets: OpportunitySettings['proposalSnippets'] }) {
+function JobSheet({ job, state, onClose, onStatus, onExport, onIgnore, snippets, onListing }: { job?: Job & Partial<RankedJob>; state?: JobState; onListing: (id: string) => void; onClose: () => void; onStatus: (id: string, patch: Partial<JobState>) => Promise<void>; onExport: (job: Job) => Promise<void>; onIgnore: (company: string) => Promise<void>; snippets: OpportunitySettings['proposalSnippets'] }) {
   const [notes, setNotes] = useState('');
   const [followUp, setFollowUp] = useState('');
-  useEffect(() => { setNotes(state?.notes ?? ''); setFollowUp(state?.followUpAt ? new Date(state.followUpAt).toISOString().slice(0, 10) : ''); }, [job?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setNotes(state?.notes ?? ''); }, [job?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Follows the stored value too: marking "applied" sets a follow-up while the sheet is open, and a stale
+  // empty field would otherwise erase it on "Save tracking".
+  useEffect(() => { setFollowUp(state?.followUpAt ? new Date(state.followUpAt).toISOString().slice(0, 10) : ''); }, [job?.id, state?.followUpAt]);
   if (!job) return <Sheet open={false} onClose={onClose} title="">{null}</Sheet>;
   const status = state?.status ?? 'new';
   const reasons = [...(job.rankReasons ?? []), ...job.matchReasons.filter((reason) => !reason.startsWith('⚠') && !reason.startsWith('Not open'))].slice(0, 6);
   const salary = pay(job);
   const relevant = snippets.filter((snippet) => job.track.includes(snippet.track));
-  return <Sheet open onClose={onClose} tall eyebrow={`${job.sourceName} · ${posted(job)}`} title={job.title} footer={<><Button tone="glass" icon={<Bookmark size={16} />} onClick={() => void onStatus(job.id, { status: status === 'saved' ? 'new' : 'saved' })}>{status === 'saved' ? 'Saved' : 'Save'}</Button><Button icon={<ExternalLink size={16} />} onClick={() => void openExternal(job.url)}>Open listing</Button></>}>
+  return <Sheet open onClose={onClose} tall eyebrow={`${job.sourceName} · ${posted(job)}`} title={job.title} footer={<><Button tone="glass" icon={<Bookmark size={16} />} onClick={() => void onStatus(job.id, { status: status === 'saved' ? 'new' : 'saved' })}>{status === 'saved' ? 'Saved' : 'Save'}</Button><Button icon={<ExternalLink size={16} />} onClick={() => { onListing(job.id); void openExternal(job.url); }}>Open listing</Button></>}>
     <div className="row"><Ring value={job.matchScore} size={64} stroke={5} label={`${job.matchScore}% match`}>{job.matchScore}%</Ring><div className="grow"><h3 dir="auto">{job.company}</h3><div className="meta-row" style={{ marginTop: 4 }}><span><MapPin size={13} />{job.location}</span>{salary && <span><CircleDollarSign size={13} />{salary}</span>}</div></div></div>
     {job.eligibility && <div className={`banner ${job.eligibility === 'restricted' ? 'bad' : job.eligibility === 'unknown' ? 'warn' : 'ok'}`}>{job.eligibility === 'restricted' ? <ShieldAlert size={14} /> : <ShieldCheck size={14} />}{job.eligibility === 'worldwide' ? 'Open worldwide' : job.eligibility === 'region_ok' ? job.eligibilityNote : job.eligibility === 'restricted' ? `Not open to you · ${job.eligibilityNote}` : 'Eligibility not stated — check before applying'}</div>}
     {job.flags?.length ? <div className="banner warn"><AlertTriangle size={14} />Be careful: {job.flags.join(' · ')}</div> : null}
@@ -203,6 +232,39 @@ function JobFilters({ open, onClose, settings, save, count }: { open: boolean; o
       {settings.ignoredCompanies.map((value) => <Chip key={`c${value}`} onClick={() => void save({ ignoredCompanies: settings.ignoredCompanies.filter((item) => item !== value) })}>Company: {value} <X size={11} /></Chip>)}
     </div>
   </Sheet>;
+}
+
+/** When a follow-up is due, in words, and how urgent it is. */
+export function followUpStatus(followUpAt: number | undefined, now = Date.now()): { label: string; tone: 'overdue' | 'today' | 'soon' | 'later' } | undefined {
+  if (!followUpAt) return undefined;
+  const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0);
+  const dueDay = new Date(followUpAt); dueDay.setHours(0, 0, 0, 0);
+  const days = Math.round((dueDay.getTime() - startOfToday.getTime()) / 86_400_000);
+  if (days < 0) return { label: `Follow up · ${-days}d overdue`, tone: 'overdue' };
+  if (days === 0) return { label: 'Follow up today', tone: 'today' };
+  if (days === 1) return { label: 'Follow up tomorrow', tone: 'soon' };
+  return { label: `Follow up in ${days}d`, tone: days <= 3 ? 'soon' : 'later' };
+}
+
+function PipelinePanel({ jobs, states, onOpen, onBrowse }: { jobs: RankedJob[]; states: Record<string, JobState>; onOpen: (id: string) => void; onBrowse: () => void }) {
+  const now = Date.now();
+  const due = jobs.filter((job) => { const tone = followUpStatus(states[job.id]?.followUpAt, now)?.tone; return tone === 'overdue' || tone === 'today'; });
+  if (!jobs.length) return <Card><Empty icon={<BriefcaseBusiness size={24} />} title="Your pipeline is empty" body="Save a match or mark it applied, and it is tracked here — with a follow-up reminder a week after you apply."><Button tone="glass" onClick={onBrowse}>Browse matches</Button></Empty></Card>;
+  const row = (job: RankedJob) => {
+    const state = states[job.id];
+    const follow = followUpStatus(state?.followUpAt, now);
+    return <button key={job.id} type="button" className="pipe-row" onClick={() => onOpen(job.id)}>
+      <span className="grow"><strong dir="auto">{job.title}</strong><small dir="auto">{job.company} · {job.sourceName}</small></span>
+      {follow && <span className={`pipe-follow is-${follow.tone}`}>{follow.label}</span>}
+    </button>;
+  };
+  return <>
+    {due.length > 0 && <Card className="stack pipe-due"><span className="eyebrow"><BellRing size={12} /> {due.length} follow-up{due.length === 1 ? '' : 's'} due</span>{due.map(row)}</Card>}
+    {PIPELINE.map((status) => {
+      const group = jobs.filter((job) => (states[job.id]?.status ?? 'new') === status && !due.includes(job));
+      return group.length ? <Card key={status} className="stack"><span className="eyebrow">{status} · {group.length}</span>{group.map(row)}</Card> : null;
+    })}
+  </>;
 }
 
 function SourcesPanel({ sources, reload, onPack }: { sources: JobSource[]; reload: () => Promise<void>; onPack: () => void }) {

@@ -52,7 +52,7 @@ export function ReaderView() {
           target = snapshot.url; setUrl(snapshot.url); setHighlight(snapshot.selection ?? '');
           const medium = isMediumUrl(snapshot.url) || looksLikeMediumPage(snapshot.html);
           setMediumLike(medium);
-          const fromPage = extractReadableContent(snapshot.html, snapshot.url);
+          const fromPage = await extractReadableContent(snapshot.html, snapshot.url);
           const settings = await getReaderSettings();
           // A Medium page captured from a tab is usually the paywalled teaser: prefer Freedium when allowed.
           if (medium && settings.freediumEnabled && await chrome.permissions.contains({ origins: FREEDIUM_BASES.map((base) => `${base}/*`) })) {
