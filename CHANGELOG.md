@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased — 2026-12-05
+
+**Always-fresh sync (extension and Android)**
+- Extension pages refresh in place when a background sync finishes (they previously needed a reload); a *N new signals* pill appears when you are scrolled down. Opportunities updates live too.
+- One 5-minute "anything due?" tick replaces the fixed-period alarms, plus a catch-up shortly after browser start and a sync whenever a MORPHIOSE tab opens or becomes visible. Android also syncs jobs on the same cadence and re-syncs when the connection returns.
+- New *Every 30 minutes* option; jobs follow at half the news rate (at least every 2 h). Shared logic in `features/sync-settings.ts`.
+- News ingestion: per-source polling every 30 min – 6 h (12 h if quiet), exponential backoff for failing sources (`Source.failureCount`, honours Retry-After), a catch-up window after outages (up to 14 days), undated posts from feeds without dates kept, small future-date clock skew accepted, 6 sources fetched in parallel with one request per host (`core/pool.ts`).
+- Jobs: adaptive per-source schedule (90 min for Reddit/marketplaces, 3 h for boards, slowing to 8 h when quiet), parallel fetches, the jobs table read once per refresh instead of once per source, bulk writes, and pruning of untouched listings that are 45+ days old or gone from their board for 10 days (`Job.lastSeenAt`).
+
+**Control room**
+- Extension settings are real tabs (Sync & health, Sources & topics, Discover, Preferences, Data & privacy) with keyboard navigation and deep links; Android uses Sync, Sources, Feed, App and Data tabs.
+- New *Sync & health* panel on both: last/next sync, healthy and due sources, last-24h arrivals, resync buttons, the schedule, and every failing source with its error and retry time (`features/sync-status.ts`).
+- New *Storage & cache* panel on both: storage used, breakdown by kind, free up space, clear reader cache / sync history, rebuild search index, free memory.
+
+**Search**
+- Relevance-ranked results (title ×3, tags/topics ×2, excerpt, body) over the whole library, not just loaded pages; AND-then-OR matching, fuzzy only for longer words. Index v3 rebuilds once.
+- Topic-aware: a query naming one of your topics also matches its synonyms and include phrases. Matching topics, sources and tags appear as one-tap filter chips (`features/search/facets.ts`).
+- Fixed: expired articles were never removed from the index; concurrent syncs could overwrite each other's index writes (one shared in-memory index, coalesced saves, flushed once per sync).
+
+**Recommendation engine**
+- Fixed: diversification re-sorted the "exploring beyond your usual interests" picks out of their every-7th slots.
+- Feature extraction memoized (bounded LRU); diversification stops scanning once nothing further can win (same result). For you over 2,500 articles: 85 → ~20 ms; diversify alone 75 → ~8 ms.
+
+**Performance & memory**
+- Lazy loading: feed parser, search engine, Notion clipper, backup/export, Gemini and settings-only panels load on demand (new-tab JS 601 → 472 KB).
+- Card decorations (tags, topic matches) memoized across reloads (`features/feed-decorate.ts`).
+- Daily cache housekeeping (`infra/storage/housekeeping.ts`); retention now also removes reader copies, signals and search entries of expired articles and spares offline downloads.
+- In-memory caches released after a few minutes in the background (`features/memory.ts`).
+- Android infinite scroll: off-screen cards skip rendering (`content-visibility`), the next page is read ahead, images decode asynchronously.
+- Search over 10,000 articles: 4.5 s → 0.6 s in the perf test.
+
 ## Unreleased — 2026-12-01
 
 **Feed algorithm** (`features/ranking/foryou.ts`, shared by Android and the extension)

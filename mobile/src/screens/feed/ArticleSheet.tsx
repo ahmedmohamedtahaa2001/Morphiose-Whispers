@@ -91,7 +91,7 @@ export function ArticleSheet({ article, state, feed, onClose }: { article?: Arti
 
   return <><Sheet open onClose={onClose} tall eyebrow={`${sourceName} · ${relativeTime(article.publishedAt ?? article.fetchedAt)}`} title={article.title}
     footer={<><Button tone="glass" icon={saved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />} onClick={() => void feed.changeState(article.id, { saved: !saved })}>{saved ? 'Saved' : 'Save'}</Button><Button icon={<Globe2 size={16} />} onClick={() => { void recordBehaviorSignal(article.id, 'opened'); void openExternal(article.canonicalUrl); }}>Open source</Button></>}>
-    {imageUrl && <div className="sheet-hero-media"><img src={imageUrl} alt="" referrerPolicy="no-referrer" /></div>}
+    {imageUrl && <div className="sheet-hero-media"><img src={imageUrl} alt="" decoding="async" referrerPolicy="no-referrer" /></div>}
     <div className="article-meta"><span className="source">{hostOf(article.canonicalUrl)}</span>{reader && <><span className="dot" /><span>{reader.minutes} min read</span></>}</div>
     {article.excerpt && <p className="selectable" dir="auto" style={{ color: 'var(--ink-2)', fontSize: 15.5, lineHeight: 1.6 }}>{article.excerpt}</p>}
 

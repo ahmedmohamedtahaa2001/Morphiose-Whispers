@@ -1,7 +1,6 @@
 import { validateSourceUrl } from '../../core/source-url';
 import { db } from './db';
 import type { Article, ArticleState, Source, StoredTopic } from './types';
-import { indexArticle } from '../../features/search';
 import { assignArticleCluster } from '../../features/dedup/clusters';
 
 export type NewSource = Pick<Source, 'feedUrl' | 'siteUrl' | 'displayName' | 'type'> & Partial<Pick<Source, 'priority' | 'topicIds'>>;
@@ -48,6 +47,8 @@ export async function upsertArticle(article: Article, options: { index?: boolean
   });
   if (options.index !== false) {
     const savedArticle = await assignArticleCluster((await db.articles.get(article.id) ?? await db.articles.where('canonicalUrl').equals(article.canonicalUrl).first())?.id ?? article.id);
+    // Search loads lazily: pages that only read and mark articles never pay for the search engine.
+    const { indexArticle } = await import('../../features/search');
     await indexArticle(savedArticle ?? article);
   }
 }

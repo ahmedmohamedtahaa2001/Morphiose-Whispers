@@ -9,6 +9,7 @@ import { emit, haptic, pendingRoute, popBackHandler, toast, useBus, type Toast }
 import { Scramble, prefersReducedMotion } from './ui/motion';
 import { badgeText } from './platform/chrome-shim';
 import { isNative, listenForShares, parseShare } from './platform/native';
+import { releaseMemoryWhenHidden } from '../../src/features/memory';
 
 // Route-level code splitting (senior-frontend vite-spa profile): only Feed ships in the first chunk.
 const PulseScreen = lazy(() => import('./screens/PulseScreen').then((module) => ({ default: module.PulseScreen })));
@@ -27,6 +28,8 @@ export function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [badge, setBadge] = useState(badgeText());
   const [online, setOnline] = useState(navigator.onLine);
+  // Two minutes in the background gives the in-memory caches (search index, ranking, decorations) back.
+  useEffect(() => releaseMemoryWhenHidden(2 * 60_000), []);
   useEffect(() => {
     const sync = () => { setOnline(navigator.onLine); if (navigator.onLine) toast('Back online.', { tone: 'ok' }); };
     window.addEventListener('online', sync); window.addEventListener('offline', sync);

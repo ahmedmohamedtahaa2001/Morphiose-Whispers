@@ -18,6 +18,8 @@ export type Source = {
   lastSuccessAt?: number;
   /** Adaptive polling: automatic syncs skip the source until then (manual resync ignores it). */
   nextFetchAt?: number;
+  /** Consecutive failed fetches; drives exponential retry backoff (reset on success). */
+  failureCount?: number;
   lastError?: string;
   etag?: string;
   lastModified?: string;
@@ -92,11 +94,12 @@ export type JobSource = {
   id: string; adapter: 'wwr' | 'remotive' | 'remoteok' | 'reddit' | 'rss' | 'himalayas' | 'workingnomads' | 'marketplace';
   /** Part of the one-click "Remote & freelance" starter pack. */ recommended?: boolean; displayName: string; endpoint: string;
   enabled: boolean; etag?: string; lastModified?: string; lastFetchedAt?: number; lastSuccessAt?: number; lastError?: string; jobsCount?: number;
+  /** Adaptive polling for scheduled refreshes (manual refresh ignores it). */ nextFetchAt?: number; failureCount?: number;
 };
 export type Job = {
   id: string; title: string; company: string; location: string; country?: string; region: OpportunityRegion; workMode: OpportunityWorkMode;
   jobType: OpportunityJobType; track: OpportunityTrack[]; salaryMin?: number; salaryMax?: number; salaryCurrency?: string;
-  tags: string[]; sourceId: string; sourceIds: string[]; sourceName: string; url: string; postedAt?: number; fetchedAt: number; snippet?: string;
+  tags: string[]; sourceId: string; sourceIds: string[]; sourceName: string; url: string; postedAt?: number; fetchedAt: number; /** Last refresh that still listed it; listings that vanish get pruned. */ lastSeenAt?: number; snippet?: string;
   matchScore: number; matchReasons: string[]; dedupeKey: string; matchingVersion?: number;
   /** Can a candidate in the home country take it? See core/opportunity-intel. */
   eligibility?: 'worldwide' | 'region_ok' | 'restricted' | 'unknown'; eligibilityNote?: string;

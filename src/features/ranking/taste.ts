@@ -100,10 +100,30 @@ function fallbackInterest(key: string, labels?: Record<string, string>): Interes
   return { key, kind: (kind as FeatureKind) ?? 'tag', label: labels?.[key] ?? (kind === 'tag' || kind === 'keyword' ? canonicalizeTag(raw) : raw), strength: 0, evidence: 0 };
 }
 
+/**
+ * Feature extraction (tokenizing titles, canonicalizing tags) is the hot path of every re-rank, and the
+ * same articles are re-ranked on every reload, filter change and taste update. Features depend only on
+ * the article's text, tags, topics and sources, so they are memoized on exactly those (bounded LRU).
+ */
+const FEATURE_CACHE_MAX = 6000;
+const featureCache = new Map<string, Feature[]>();
+function cachedFeatures(article: Pick<Article, 'title' | 'tags' | 'matchedTopicIds' | 'sourceIds'>): Feature[] {
+  const key = `${article.title}\u0001${(article.tags ?? []).join('\u0002')}\u0001${article.matchedTopicIds.join(' ')}\u0001${article.sourceIds.join(' ')}`;
+  const hit = featureCache.get(key);
+  if (hit) { featureCache.delete(key); featureCache.set(key, hit); return hit; }
+  const features = articleFeatures(article);
+  if (featureCache.size >= FEATURE_CACHE_MAX) featureCache.delete(featureCache.keys().next().value!);
+  featureCache.set(key, features);
+  return features;
+}
+/** Frees ranking memo memory (e.g. when the app has been in the background for a while). */
+export function clearRankingCaches(): void { featureCache.clear(); }
+export function rankingCacheSize(): number { return featureCache.size; }
+
 /** Points to add to an article's base score, plus human-readable reasons. */
 export function personalBoost(article: Pick<Article, 'title' | 'tags' | 'matchedTopicIds' | 'sourceIds'>, profile: TasteProfile): { boost: number; reasons: string[]; overlap: number } {
   if (!profile.enabled || profile.interests.size === 0) return { boost: 0, reasons: [], overlap: 0 };
-  const contributions = articleFeatures(article).flatMap((feature) => {
+  const contributions = cachedFeatures(article).flatMap((feature) => {
     const interest = profile.interests.get(feature.key);
     return interest ? [{ interest, value: interest.strength * FEATURE_WEIGHT[feature.kind] }] : [];
   });

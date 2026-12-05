@@ -21,6 +21,11 @@ export function diversifyArticles(articles: Article[], options: { windowSize?: n
   const tagPenalty = Math.max(0, options.tagPenalty ?? 0);
   const remaining = [...articles];
   const ordered: Article[] = [];
+  // Penalties only ever lower a score. When the input is already best-first (the For-you path), the scan
+  // for each slot can stop at the first article whose raw score is below the best adjusted score found:
+  // nothing after it can win. Same result as the full scan, but ~O(n·k) instead of O(n²) on long feeds.
+  let sorted = true;
+  for (let index = 1; index < remaining.length; index += 1) if (remaining[index]!.score > remaining[index - 1]!.score) { sorted = false; break; }
   while (remaining.length > 0) {
     const recent = ordered.slice(-windowSize);
     const sourceCounts = new Map<string, number>();
@@ -40,6 +45,7 @@ export function diversifyArticles(articles: Article[], options: { windowSize?: n
     let bestScore = Number.NEGATIVE_INFINITY;
     for (let index = 0; index < remaining.length; index += 1) {
       const article = remaining[index]!;
+      if (sorted && article.score < bestScore) break;
       const sourceCount = sourceCounts.get(sourceOf(article)) ?? 0;
       if (hasOpenSourceSlot && sourceCount >= maxPerSource) continue;
       if (bestIndex === -1) bestIndex = index;

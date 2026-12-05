@@ -94,7 +94,7 @@ export function OfflineLibrary({ onOpen, readIds }: { onOpen: (article: Article)
         const pct = read ? 100 : Math.round((positions[id] ?? 0) * 100);
         return <li key={id} className={`offline-row ${read ? 'is-read' : ''} ${state === 'remove' ? 'is-leaving' : ''}`}>
           <button type="button" className="offline-open" onClick={() => onOpen(entry.article)}>
-            <span className="offline-thumb">{thumb ? <img src={thumb} alt="" /> : <CloudDownload size={20} />}</span>
+            <span className="offline-thumb">{thumb ? <img src={thumb} alt="" loading="lazy" decoding="async" /> : <CloudDownload size={20} />}</span>
             <span className="grow offline-text">
               <strong dir="auto">{entry.article.title}</strong>
               <small>{hostOf(entry.article.canonicalUrl)} · {entry.meta.readingMinutes} min{read ? ' · read' : pct > 2 ? ` · ${pct}% read` : ''}</small>

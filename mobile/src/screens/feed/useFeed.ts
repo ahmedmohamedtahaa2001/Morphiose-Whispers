@@ -2,15 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { db } from '../../../../src/infra/storage/db';
 import type { Article, ArticleState, Source, StoredTopic } from '../../../../src/infra/storage/types';
 import { updateArticleState } from '../../../../src/infra/storage/repositories';
-import { matchTopics } from '../../../../src/core/topics';
-import { suggestArticleTags, tagsMatch } from '../../../../src/features/tagging/keywords';
+import { tagsMatch } from '../../../../src/features/tagging/keywords';
+import { decorateArticles } from '../../../../src/features/feed-decorate';
 import { recordBehaviorSignal } from '../../../../src/features/ranking/adaptive';
 import { orderSimilarArticles, recommendRelatedArticles } from '../../../../src/features/ranking/similarity';
 import { loadTasteProfile, type TasteProfile } from '../../../../src/features/ranking/taste';
 import { rankForYou, type Impression } from '../../../../src/features/ranking/foryou';
 import { trendingTags, type TrendingTag } from '../../../../src/features/ranking/trending';
 import { getImpressions } from '../../platform/impressions';
-import { searchArticleIds } from '../../../../src/features/search';
+import { matchFacets, searchArticles, type Facet } from '../../../../src/features/search';
 import { emit, useBus } from '../../ui/hooks';
 import { listOfflineIds } from '../../platform/offline';
 import { articleTime } from './feedHooks';
@@ -35,7 +35,9 @@ export function useFeed() {
   const [filter, setFilter] = useState<FeedFilter>('all');
   const [filters, setFilters] = useState<Filters>({ source: 'all', topic: 'all', tag: 'all', time: 'all' });
   const [query, setQuery] = useState('');
-  const [searchIds, setSearchIds] = useState<Set<string>>();
+  /** Search hits in relevance order, plus matching articles older than the pages loaded so far. */
+  const [searchHits, setSearchHits] = useState<string[]>();
+  const [searchExtra, setSearchExtra] = useState<Article[]>([]);
   const [focus, setFocus] = useState<Focus>();
   const [display, setDisplay] = useState(STEP);
   const [lastHidden, setLastHidden] = useState<string>();
@@ -54,7 +56,7 @@ export function useFeed() {
   const loadOffline = useCallback(async () => {
     const ids = await listOfflineIds();
     const [rows, rowStates] = await Promise.all([db.articles.bulkGet(ids), db.articleStates.bulkGet(ids)]);
-    setOfflineArticles(rows.filter((row): row is Article => Boolean(row)).map((article) => ({ ...article, tags: suggestArticleTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }) })));
+    setOfflineArticles(decorateArticles(rows.filter((row): row is Article => Boolean(row)), (await db.topics.toArray()).filter((topic) => topic.enabled)));
     setStates((current) => ({ ...current, ...Object.fromEntries(rowStates.filter((state): state is ArticleState => Boolean(state)).map((state) => [state.articleId, state])) }));
   }, []);
   useEffect(() => { void loadOffline(); }, [loadOffline]);
@@ -67,7 +69,7 @@ export function useFeed() {
       const start = reset ? 0 : offset.current;
       const [page, count, nextSources, nextTopics] = await Promise.all([db.articles.orderBy('fetchedAt').reverse().offset(start).limit(PAGE).toArray(), db.articles.count(), db.sources.toArray(), db.topics.toArray()]);
       const enabledTopics = nextTopics.filter((topic) => topic.enabled);
-      const decorated = page.map((article) => ({ ...article, tags: suggestArticleTags({ title: article.title, excerpt: article.excerpt, categories: article.tags }), matchedTopicIds: matchTopics(article.title, article.excerpt, enabledTopics, 'source_only').matchedTopicIds }));
+      const decorated = decorateArticles(page, enabledTopics);
       const pageStates = await db.articleStates.bulkGet(page.map((article) => article.id));
       const pageStateMap = Object.fromEntries(pageStates.filter((state): state is ArticleState => Boolean(state)).map((state) => [state.articleId, state]));
       if (reset) {
@@ -106,16 +108,35 @@ export function useFeed() {
 
   useEffect(() => {
     let active = true;
-    if (!query.trim()) { setSearchIds(undefined); return; }
+    if (!query.trim()) { setSearchHits(undefined); setSearchExtra([]); return; }
     // Debounced: the index query ran on every keystroke. Previous results stay on screen meanwhile
     // instead of flashing to "no matches".
     const timer = setTimeout(() => {
-      void searchArticleIds(query, { sourceId: filters.source === 'all' ? undefined : filters.source, topicId: filters.topic === 'all' ? undefined : filters.topic }).then((ids) => { if (active) setSearchIds(ids); });
-    }, 220);
+      void (async () => {
+        const hits = await searchArticles(query, { sourceId: filters.source === 'all' ? undefined : filters.source, topicId: filters.topic === 'all' ? undefined : filters.topic, limit: 300 });
+        if (!active) return;
+        // Search covers the whole library: fetch matches that the scrolled pages haven't loaded yet.
+        const loaded = new Set(articles.map((article) => article.id));
+        const missing = hits.map((hit) => hit.id).filter((id) => !loaded.has(id)).slice(0, 200);
+        const [rows, rowStates, enabledTopics] = await Promise.all([db.articles.bulkGet(missing), db.articleStates.bulkGet(missing), db.topics.filter((topic) => topic.enabled).toArray()]);
+        if (!active) return;
+        setSearchExtra(decorateArticles(rows.filter((row): row is Article => Boolean(row)), enabledTopics));
+        setStates((current) => ({ ...current, ...Object.fromEntries(rowStates.filter((state): state is ArticleState => Boolean(state)).map((state) => [state.articleId, state])) }));
+        setSearchHits(hits.map((hit) => hit.id));
+      })().catch(() => undefined);
+    }, 200);
     return () => { active = false; clearTimeout(timer); };
   }, [articles, query, filters.source, filters.topic]);
 
-  const baseOrdered = useMemo(() => filter === 'offline' ? [...offlineArticles].sort((a, b) => b.fetchedAt - a.fetchedAt) : filter === 'all' ? rankForYou(articles, { profile: taste, ...rankSnapshot }) : [...articles].sort((a, b) => articleTime(b) - articleTime(a)), [filter, articles, taste, offlineArticles, rankSnapshot]);
+  const searching = Boolean(query.trim() && searchHits);
+  const baseOrdered = useMemo(() => {
+    if (searching && searchHits) {
+      // While searching, relevance decides the order (best match first), not For you.
+      const byId = new Map([...articles, ...searchExtra, ...offlineArticles].map((article) => [article.id, article]));
+      return searchHits.flatMap((id) => { const article = byId.get(id); return article ? [article] : []; });
+    }
+    return filter === 'offline' ? [...offlineArticles].sort((a, b) => b.fetchedAt - a.fetchedAt) : filter === 'all' ? rankForYou(articles, { profile: taste, ...rankSnapshot }) : [...articles].sort((a, b) => articleTime(b) - articleTime(a));
+  }, [searching, searchHits, searchExtra, filter, articles, taste, offlineArticles, rankSnapshot]);
   const anchor = focus ? articles.find((article) => article.id === focus.articleId) : undefined;
   const ordered = useMemo(() => anchor && filter === 'all' ? orderSimilarArticles(baseOrdered, anchor, focus?.mode) : baseOrdered, [anchor, filter, baseOrdered, focus?.mode]);
 
@@ -132,13 +153,28 @@ export function useFeed() {
       if (filters.tag !== 'all' && !article.tags?.some((tag) => tagsMatch(tag, filters.tag))) return false;
       if (cutoff !== undefined && (article.publishedAt ?? article.fetchedAt) < cutoff) return false;
       // Results still on their way (debounce): keep showing the current list instead of flashing "no matches".
-      if (query.trim() && searchIds && !searchIds.has(article.id)) return false;
       return !article.clusterId || article.isClusterPrimary !== false;
     });
-  }, [ordered, states, filter, filters, query, searchIds]);
+  }, [ordered, states, filter, filters]);
 
   const topicNames = useMemo(() => Object.fromEntries(topics.map((topic) => [topic.id, topic.label])), [topics]);
   const sourceNames = useMemo(() => Object.fromEntries(sources.map((source) => [source.id, source.displayName])), [sources]);
+  // Counts for "search your resources" suggestions, from what is loaded (cheap, recomputed per library load).
+  const facetCounts = useMemo(() => {
+    const topicCounts: Record<string, number> = {}; const sourceCounts: Record<string, number> = {}; const tagCounts = new Map<string, number>();
+    for (const article of articles) {
+      article.matchedTopicIds.forEach((id) => { topicCounts[id] = (topicCounts[id] ?? 0) + 1; });
+      article.sourceIds.forEach((id) => { sourceCounts[id] = (sourceCounts[id] ?? 0) + 1; });
+      article.tags?.forEach((tag) => tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1));
+    }
+    return { topicCounts, sourceCounts, tags: [...tagCounts].map(([tag, count]) => ({ tag, count })) };
+  }, [articles]);
+  const facets = useMemo<Facet[]>(() => query.trim() ? matchFacets(query, { topics, sources: sources.filter((source) => source.enabled), ...facetCounts }, 5) : [], [query, topics, sources, facetCounts]);
+  /** Turns a suggestion into a filter and clears the text query. */
+  const applyFacet = useCallback((facet: Facet) => {
+    setFilters((current) => ({ ...current, ...(facet.kind === 'topic' ? { topic: facet.id } : facet.kind === 'source' ? { source: facet.id } : { tag: facet.id }) }));
+    setQuery(''); setDisplay(STEP);
+  }, []);
   const related = useMemo(() => anchor && focus?.mode === 'more' ? recommendRelatedArticles(visible, anchor, { topicNames, limit: 6 }) : [], [anchor, focus?.mode, visible, topicNames]);
   const counts = useMemo(() => {
     const live = articles.filter((article) => states[article.id]?.state !== 'hidden' && (!article.clusterId || article.isClusterPrimary !== false));
@@ -146,8 +182,15 @@ export function useFeed() {
   }, [articles, states]);
 
   async function more() {
-    if (loading || inFlight.current) return;
-    if (display < visible.length) { setDisplay((current) => Math.min(current + STEP, visible.length)); return; }
+    if (loading) return;
+    if (display < visible.length) {
+      setDisplay((current) => Math.min(current + STEP, visible.length));
+      // Read ahead: fetch the next library page while there are still ~3 screens of cards to show,
+      // so scrolling never stops at "Loading more…".
+      if (!searching && hasMore.current && !inFlight.current && visible.length - display < STEP * 3) void load(false);
+      return;
+    }
+    if (inFlight.current) return;
     if (!hasMore.current) return;
     await load(false);
     setDisplay((current) => current + STEP);
@@ -198,7 +241,7 @@ export function useFeed() {
   const activeFilters = (filters.source !== 'all' ? 1 : 0) + (filters.topic !== 'all' ? 1 : 0) + (filters.tag !== 'all' ? 1 : 0) + (filters.time !== 'all' ? 1 : 0);
   return {
     articles, states, offlineArticles, trending, sources, topics, sourceNames, topicNames, loading, error, filter, setFilter, filters, setFilters, query, setQuery,
-    focus, setFocus, anchor, related, visible, rendered: visible.slice(0, display), counts, totalCount, more, changeState, undoHide, lastHidden, markAllRead,
+    focus, setFocus, anchor, related, visible, facets, applyFacet, searching, rendered: visible.slice(0, display), counts, totalCount, more, changeState, undoHide, lastHidden, markAllRead,
     reload: () => load(), pending, applyPending, deferCheck, activeFilters, canLoadMore: display < visible.length || hasMore.current,
   };
 }

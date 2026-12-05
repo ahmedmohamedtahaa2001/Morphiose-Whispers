@@ -35,7 +35,7 @@ describe('job pipeline (shared by the extension and the app)', () => {
   });
 
   it('accepts only the offered auto-sync choices (default hourly)', () => {
-    expect([1, 3, 6, 0].map(parseSyncHours)).toEqual([1, 3, 6, 0]);
+    expect([0.5, 1, 3, 6, 0].map(parseSyncHours)).toEqual([0.5, 1, 3, 6, 0]);
     expect(parseSyncHours(24)).toBe(1);
     expect(parseSyncHours(undefined)).toBe(1);
   });

@@ -35,8 +35,8 @@ Works in Chrome, Edge, Brave and other Chromium browsers.
 
 ## Getting started (2 minutes)
 
-1. Open **Control room** (the sliders icon) → **Curated library** → **Enable** the categories you care about. Only sources that publish a live feed are switched on.
-2. Pull down on the Feed (or press **Resync news** in the extension) to fetch. A source's first sync looks back 14 days, so even weekly newsletters show up immediately.
+1. Open **Control room** (the sliders icon) → **Sources** → **Curated library** (Android) or **Settings → Discover** (Chrome) → **Enable** the categories you care about. Only sources that publish a live feed are switched on.
+2. Pull down on the Feed (or press **Resync news** in the extension) for the first fetch. After that, news and jobs keep themselves up to date — see [Always fresh](#always-fresh). A source's first sync looks back 14 days, so even weekly newsletters show up immediately.
 3. Optional: **Topics → Add the 7 digest topics** to tag and filter the feed by area, and **Pulse → Nudges** for a daily read-later reminder and a Monday recap.
 4. Save anything from any app with **Share → MORPHIOSE** (Android) or the toolbar popup / right-click menu (Chrome).
 5. Notion (no password — an *integration secret*):
@@ -65,7 +65,8 @@ The full list, with the reasoning behind it, is in [`docs/ecommerce_marketing_re
 
 ## Features
 
-- **Feed** — local ranking with a taste model (opens, reads, saves, hides; older behavior fades), diversification, duplicate clustering across sources, search, topic/tag/website/time filters, *more / less like this*, swipe to save or hide.
+- **Feed** — local ranking with a taste model (opens, reads, saves, hides; older behavior fades), diversification that keeps regular "exploring beyond your interests" picks, duplicate clustering across sources, topic/tag/website/time filters, *more / less like this*, swipe to save or hide.
+- **Search** — relevance-ranked full-text search over your whole library (titles count most, then tags and topics, then summaries and article text). Naming one of your topics also finds articles that only use its synonyms, and matching topics, sources and tags appear as one-tap filters while you type.
 - **Reader mode** — opens articles in a clean pop-up window (Chrome) or inside the article sheet (Android) with headings, images, links and code intact, adjustable text size, dark/sepia/light themes, and auto-“read” when you reach the end. Article HTML is sanitized before display.
 - **Medium via Freedium** — Medium stories (medium.com, its subdomains and custom-domain publications) are read in full through [Freedium](https://github.com/Freedium-cfd), falling back to the original page; switch it off or change the Freedium address in settings.
 - **Notion web clipper** — save any article to Notion with its full text as Notion blocks (headings, lists, quotes, code, images, links), plus your note, highlight, tags and cover. Pick or create the database from inside the app; properties are matched to your database’s own columns. Clip from the reader, the toolbar popup (uses the page as you see it, including logged-in pages), the right-click menu, or the Archive button.
@@ -74,7 +75,28 @@ The full list, with the reasoning behind it, is in [`docs/ecommerce_marketing_re
 - **Jobs (Opportunities)** — remote and freelance boards matched to Shopify, media buying, AI-builder and dev tracks, with eligibility checks ("open worldwide" vs. "US only"), scam flags, a status pipeline, notes, follow-ups, quick searches, communities and reusable proposal snippets.
 - **Product Hunting** — scans Chinese wholesale stores, groups the same product across stores and languages, and scores it transparently (demand, margin after shipping and ads, MOQ, momentum, competition, risks). On Android, JS-only stores render in a hidden in-app browser; *Verify* lets you pass a store's bot check once.
 - **Capture** — save any link with an optional note and highlighted quote.
-- **Your data** — JSON backup and import, Markdown export of saved reads, optional Notion archive, OPML support in the extension.
+- **Control room** — settings in five tabs: **Sync & health**, **Sources & topics**, **Discover**, **Preferences** and **Data & privacy** (Android: Sync, Sources, Feed, App, Data).
+- **Your data** — JSON backup and import, Markdown export of saved reads, optional Notion archive, OPML support in the extension, and a **Storage & cache** panel showing what is stored, with one-click clean-up.
+
+## Always fresh
+
+News and jobs update by themselves in both the Chrome extension and the Android app — no reloads needed.
+
+- **Schedule** — every 30 minutes, 1, 3 or 6 hours, or manual only (default: hourly). Jobs follow at half that rate, at least every 2 hours. Change it in **Sync & health**.
+- **Smart per-source checks** — each sync only checks sources that are likely to have something new: busy sites about every 30 minutes, quiet newsletters twice a day. Failing sources back off (30 min, 1 h, 2 h … up to 12 h) instead of being retried every time, and respect the server's *Retry-After*.
+- **Catch-up** — after the browser was closed or a feed was down, the next sync looks back over the gap (up to 14 days), so nothing is missed. The extension also syncs shortly after the browser starts and whenever a MORPHIOSE tab opens; the app syncs on open, on return, and when the connection comes back.
+- **Live pages** — open tabs and screens refresh in place when a background sync finishes. If you are scrolled down, a *N new signals* button appears instead of reshuffling the list under you.
+- **Feeds with quirks** — posts without a date (common on blog index pages) are dated by when they were first seen, and posts stamped a few hours in the future by a feed's clock error are no longer dropped.
+- **Jobs** — fetched in parallel (one request per site at a time), Reddit and freelance boards checked every 90 minutes; listings removed from their board for 10 days, or older than 45 days, are cleared unless you saved or applied to them.
+- **Sync & health** shows the last and next sync, how many sources are healthy or due, what arrived in the last 24 hours, and every failing source with its error and next retry.
+
+## Performance
+
+- **Lazy loading** — the feed parser, search engine, Notion clipper, backup tools and settings-only panels load only when used (the new tab loads 22% less JavaScript up front).
+- **Caching** — article tags/topics and ranking features are memoized, so a reload or re-rank only re-processes what changed; the search index is shared in memory and saved once per sync.
+- **Cache clean-up** — once a day: reader copies of read articles after 30 days, sync history after 14 days, old digests, and learning signals of removed articles. Expired articles also leave the search index. Saved articles, notes and offline downloads are never removed.
+- **Memory** — in-memory caches are released when a tab or the app has been in the background for a few minutes and rebuild on demand.
+- **Infinite scroll** — the extension feed is virtualized; on Android off-screen cards skip rendering and the next page loads ahead of time.
 
 ## Privacy
 
@@ -113,11 +135,11 @@ Android specifics — how the extension's browser APIs map to the phone (native 
 
 ```text
 src/
-  features/      Ingestion, ranking & taste, search, reader, recap, reminders, opportunities, product hunting
+  features/      Ingestion, ranking & taste, search, sync scheduling & status, reader, recap, reminders, opportunities, product hunting
   features/sources/   Curated library, digest sources, feed audit, page-list reader for feedless blogs
   core/          Shared domain logic (topics, jobs, feed discovery)
   adapters/      RSS/Atom parsing
-  infra/         Storage (Dexie/IndexedDB), HTTP, browser permissions
+  infra/         Storage (Dexie/IndexedDB, retention, cache housekeeping), HTTP, browser permissions
   integrations/  Notion
   components/    Chrome extension UI (new tab, side panel, popup, options)
   entrypoints/   Extension entrypoints and background worker

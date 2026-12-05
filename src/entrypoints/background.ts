@@ -9,56 +9,44 @@ import { omniboxSuggestions, omniboxTarget } from '../features/omnibox';
 import { dueReminders, reminderMessage } from '../features/reminders';
 import { computeWeeklyRecap } from '../features/recap';
 import { capturePageSnapshot, openReaderWindow } from '../infra/browser/reader-window';
-import { getSyncHours, SYNC_KEY } from '../features/sync-settings';
+import { markSyncStarted, SYNC_KEY, SYNC_TICK_MINUTES, syncDue } from '../features/sync-settings';
 import { dueFollowUps } from '../features/opportunities/pipeline';
 
 export default defineBackground(() => {
-  let newsRefreshInFlight: Promise<{ ok: boolean; skipped?: boolean; nextSyncAt?: number }> | undefined;
-  const runRefresh = (force = false): Promise<{ ok: boolean; skipped?: boolean; nextSyncAt?: number }> => {
+  type NewsResult = { ok: boolean; skipped?: boolean; nextSyncAt?: number; added?: number };
+  /** Tell every open extension page (new tab, side panel, settings) that the library changed. */
+  const broadcast = (scope: 'news' | 'jobs', detail: { auto: boolean; added?: number }) => { void chrome.runtime.sendMessage({ type: 'morphiose-sync-complete', scope, ...detail }).catch(() => undefined); };
+  let newsRefreshInFlight: Promise<NewsResult> | undefined;
+  const runRefresh = (force = false): Promise<NewsResult> => {
     if (newsRefreshInFlight) return newsRefreshInFlight;
-    newsRefreshInFlight = (async () => {
+    newsRefreshInFlight = (async (): Promise<NewsResult> => {
       const settings = await db.settings.get('settings');
-      const stored = await chrome.storage.local.get('newsLastSyncAt');
-      const lastSyncAt = typeof stored.newsLastSyncAt === 'number' ? stored.newsLastSyncAt : settings?.newsLastSyncAt;
       const now = Date.now();
       // Same Auto-sync setting as the Android app (default hourly; each sync only checks sources that are due).
-      const hours = await getSyncHours();
-      if (!force && hours === 0) return { ok: true, skipped: true };
-      const every = Math.max(1, hours) * 60 * 60 * 1000;
-      if (!force && lastSyncAt && now - lastSyncAt < every - 60_000) return { ok: true, skipped: true, nextSyncAt: lastSyncAt + every };
+      const due = await syncDue('news', now, settings?.newsLastSyncAt);
+      if (!force && !due.due) return { ok: true, skipped: true, ...(due.nextAt ? { nextSyncAt: due.nextAt } : {}) };
       // Write the attempt marker before work begins so a suspended/restarted
       // MV3 worker cannot repeat the same feed scan on its next wake-up.
-      await chrome.storage.local.set({ newsLastSyncAt: now });
+      await markSyncStarted('news', now);
       await db.settings.put({ id: 'settings', topicMode: settings?.topicMode ?? 'source_only', refreshMinutes: settings?.refreshMinutes ?? 1440, retentionDays: settings?.retentionDays ?? 90, ...settings, newsLastSyncAt: now });
-      try {
-        await ingestConfiguredSources({ force });
-        const config = await getNotionConfig();
-        if (config) await processNotionOutbox(createNotionClient(config.token, config.databaseId));
-        return { ok: true };
-      } catch (error) { throw error; }
+      const { results, added } = await ingestConfiguredSources({ force });
+      broadcast('news', { auto: !force, added });
+      const config = await getNotionConfig();
+      if (config) await processNotionOutbox(createNotionClient(config.token, config.databaseId)).catch(() => undefined);
+      return { ok: results.every((result) => result.status !== 'error'), added };
     })().finally(() => { newsRefreshInFlight = undefined; });
     return newsRefreshInFlight;
   };
-  const scheduleNewsRefresh = async (reset = false) => {
-    const hours = await getSyncHours();
-    const existing = await chrome.alarms.get('signal-refresh-daily');
-    if (hours === 0) { if (existing) await chrome.alarms.clear('signal-refresh-daily'); return; }
-    const minutes = hours * 60;
-    if (reset || !existing || existing.periodInMinutes !== minutes) await chrome.alarms.create('signal-refresh-daily', { delayInMinutes: minutes, periodInMinutes: minutes });
-  };
-  chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && SYNC_KEY in changes) void scheduleNewsRefresh(true); });
-  // Keep an existing schedule: re-creating it on every browser start meant a full jobs refresh (network + scoring
-  // thousands of listings) one minute after each launch. catchUpOpportunities still covers a missed day.
-  const scheduleOpportunityRefresh = async () => { if (!(await chrome.alarms.get('morphiose-opportunities-daily'))) await chrome.alarms.create('morphiose-opportunities-daily', { delayInMinutes: 1, periodInMinutes: 1440 }); };
-  // Single-flight: the daily alarm, the catch-up check and a manual Refresh can overlap. Two concurrent
+  // Single-flight: the tick, the catch-up check and a manual Refresh can overlap. Two concurrent
   // runs each see the other's inserts as duplicates (so the user is told "0 new") and can double-insert.
   let opportunityRefreshInFlight: ReturnType<typeof runOpportunityRefreshOnce> | undefined;
-  const runOpportunityRefresh = () => {
-    opportunityRefreshInFlight ??= runOpportunityRefreshOnce().finally(() => { opportunityRefreshInFlight = undefined; });
+  const runOpportunityRefresh = (scheduled = false) => {
+    opportunityRefreshInFlight ??= runOpportunityRefreshOnce(scheduled).finally(() => { opportunityRefreshInFlight = undefined; });
     return opportunityRefreshInFlight;
   };
-  async function runOpportunityRefreshOnce() {
-    const summary = await refreshOpportunitySources();
+  async function runOpportunityRefreshOnce(scheduled: boolean) {
+    await markSyncStarted('jobs');
+    const summary = await refreshOpportunitySources({ scheduled });
     const settings = await db.opportunitySettings.get('opportunities');
     const jobs = await db.jobs.toArray();
     const states = await db.jobStates.toArray();
@@ -66,20 +54,43 @@ export default defineBackground(() => {
     const newHighMatch = jobs.filter((job) => job.matchScore >= 70 && job.eligibility !== 'restricted' && !job.flags?.length && job.fetchedAt > (settings?.lastVisitedAt ?? 0) && (stateMap.get(job.id) ?? 'new') === 'new').length;
     await chrome.action.setBadgeBackgroundColor({ color: '#00E676' });
     await chrome.action.setBadgeText({ text: newHighMatch > 0 ? String(Math.min(newHighMatch, 99)) : '' });
+    broadcast('jobs', { auto: scheduled, added: summary.total });
     return summary;
   }
-  const catchUpOpportunities = async () => {
-    const enabled = await db.jobSources.filter((source) => source.enabled).toArray();
-    if (enabled.some((source) => !source.lastFetchedAt || Date.now() - source.lastFetchedAt > 23 * 60 * 60 * 1000)) await runOpportunityRefresh();
+  /**
+   * The whole automatic schedule: a cheap tick every few minutes asks "is news due? are jobs due?" and
+   * only then touches the network. Unlike one long-period alarm, a sleeping laptop, a suspended worker or
+   * a browser restart can't push the next sync back by a full period.
+   */
+  let tickInFlight: Promise<void> | undefined;
+  const syncIfDue = () => {
+    tickInFlight ??= (async () => {
+      await runRefresh(false).catch(() => undefined);
+      const jobsDue = await syncDue('jobs');
+      const hasJobSources = await db.jobSources.filter((source) => source.enabled).count();
+      if (jobsDue.due && hasJobSources) await runOpportunityRefresh(true).catch(() => undefined);
+    })().finally(() => { tickInFlight = undefined; });
+    return tickInFlight;
   };
-  // New-tab rendering and browser startup are local-only. The first automatic
-  // news fetch is due after 24h; explicit resync remains an immediate override.
-  chrome.runtime.onInstalled.addListener((details) => { void chrome.alarms.clear('signal-refresh'); void scheduleNewsRefresh(true); void scheduleOpportunityRefresh(); if (details.reason === 'install') void runRefresh(); });
-  chrome.runtime.onStartup.addListener(() => { void scheduleNewsRefresh(); void scheduleOpportunityRefresh(); void catchUpOpportunities(); });
-  chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === 'signal-refresh-daily') void runRefresh(); if (alarm.name === 'morphiose-opportunities-daily') void runOpportunityRefresh(); });
+  const TICK = 'morphiose-sync-tick';
+  const ensureTick = async () => {
+    // Retire the old fixed-period alarms from earlier versions.
+    await Promise.all(['signal-refresh', 'signal-refresh-daily', 'morphiose-opportunities-daily'].map((name) => chrome.alarms.clear(name)));
+    const existing = await chrome.alarms.get(TICK);
+    if (!existing || existing.periodInMinutes !== SYNC_TICK_MINUTES) await chrome.alarms.create(TICK, { delayInMinutes: 1, periodInMinutes: SYNC_TICK_MINUTES });
+  };
+  // A changed Auto-sync setting applies right away (e.g. switching from "Off" to "Every 30 minutes").
+  chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && SYNC_KEY in changes) void syncIfDue(); });
+  // Install: first sync now. Browser start: catch up shortly after launch, if anything is due.
+  chrome.runtime.onInstalled.addListener((details) => { void ensureTick(); if (details.reason === 'install') void runRefresh(true); else void syncIfDue(); });
+  chrome.runtime.onStartup.addListener(() => { void ensureTick(); void chrome.alarms.create('morphiose-sync-catchup', { delayInMinutes: 0.5 }); });
+  chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === TICK || alarm.name === 'morphiose-sync-catchup') void syncIfDue(); });
+  void ensureTick();
   chrome.runtime.onMessage.addListener((message: { type?: string }, _sender, sendResponse) => {
-    if (message.type === 'refresh') { void runRefresh(true).then(async (result) => { await scheduleNewsRefresh(true); sendResponse(result); }).catch(() => sendResponse({ ok: false })); return true; }
-    if (message.type === 'refresh-opportunities') { void runOpportunityRefresh().then((summary) => sendResponse({ ok: true, summary })).catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : 'Opportunity refresh failed.' })); return true; }
+    if (message.type === 'refresh') { void runRefresh(true).then(sendResponse).catch(() => sendResponse({ ok: false })); return true; }
+    // Pages ask on open and whenever they become visible again; answered at once, the sync (if due) runs on.
+    if (message.type === 'sync-if-due') { void syncIfDue(); sendResponse({ ok: true }); return false; }
+    if (message.type === 'refresh-opportunities') { void runOpportunityRefresh(false).then((summary) => sendResponse({ ok: true, summary })).catch((error) => sendResponse({ ok: false, error: error instanceof Error ? error.message : 'Opportunity refresh failed.' })); return true; }
     if (message.type === 'sync-notion') { void getNotionConfig().then((config) => config ? processNotionOutbox(createNotionClient(config.token, config.databaseId)) : undefined).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false })); return true; }
     return false;
   });

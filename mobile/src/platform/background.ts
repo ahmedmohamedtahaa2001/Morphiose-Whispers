@@ -27,7 +27,7 @@ const DAY = 86_400_000;
  * (adaptive per-source schedules, see ingestion/service nextFetchDelay); pull-to-refresh checks all.
  */
 export { getSyncHours, setSyncHours, SYNC_CHOICES } from '../../../src/features/sync-settings';
-import { getSyncHours } from '../../../src/features/sync-settings';
+import { markSyncStarted, syncDue } from '../../../src/features/sync-settings';
 
 /** Below 20% and not charging, automatic work waits (manual resync still runs). */
 async function lowBattery(): Promise<boolean> {
@@ -56,23 +56,18 @@ export function runNewsRefresh(force = false): Promise<RefreshResult> {
   if (newsInFlight) return newsInFlight;
   newsInFlight = (async () => {
     const settings = await db.settings.get('settings');
-    const stored = await chrome.storage.local.get('newsLastSyncAt');
-    const lastSyncAt = typeof stored.newsLastSyncAt === 'number' ? stored.newsLastSyncAt : settings?.newsLastSyncAt;
     const now = Date.now();
     if (!force) {
-      const hours = await getSyncHours();
-      if (hours === 0 || await lowBattery()) return { ok: true, skipped: true };
-      const every = hours * 3_600_000;
-      if (lastSyncAt && now - lastSyncAt < every) return { ok: true, skipped: true, nextSyncAt: lastSyncAt + every };
+      const due = await syncDue('news', now, settings?.newsLastSyncAt);
+      if (!due.due) return { ok: true, skipped: true, ...(due.nextAt ? { nextSyncAt: due.nextAt } : {}) };
+      if (await lowBattery()) return { ok: true, skipped: true };
     }
-    await chrome.storage.local.set({ newsLastSyncAt: now });
-    const before = await db.articles.count();
+    await markSyncStarted('news', now);
     await db.settings.put({ id: 'settings', topicMode: settings?.topicMode ?? 'source_only', refreshMinutes: settings?.refreshMinutes ?? 1440, retentionDays: settings?.retentionDays ?? 90, ...settings, newsLastSyncAt: now });
     const { ingestConfiguredSources } = await ingestion();
-    const { results } = await ingestConfiguredSources({ force });
+    const { results, added } = await ingestConfiguredSources({ force });
     const config = await getNotionConfig();
     if (config) await processNotionOutbox(createNotionClient(config.token, config.databaseId)).catch(() => undefined);
-    const added = (await db.articles.count()) - before;
     // Manual resyncs show their own toast; automatic (hourly / on-open) syncs announce what arrived.
     if (!force && added > 0) window.dispatchEvent(new CustomEvent('morphiose-toast', { detail: { id: Date.now(), text: `${added} new signal${added === 1 ? '' : 's'} in your feed.`, tone: 'ok', action: { label: 'Show', run: () => { window.dispatchEvent(new CustomEvent('morphiose-navigate', { detail: 'feed' })); window.dispatchEvent(new CustomEvent('signal-filter', { detail: 'latest' })); window.dispatchEvent(new Event('morphiose-feed-top')); } } } }));
     return { ok: results.every((result) => result.status !== 'error'), added };
@@ -87,11 +82,14 @@ export async function countNewHighMatches(): Promise<number> {
   return jobs.filter((job) => job.matchScore >= 70 && job.eligibility !== 'restricted' && !job.flags?.length && job.fetchedAt > (settings?.lastVisitedAt ?? 0) && (status.get(job.id) ?? 'new') === 'new').length;
 }
 
-export function runOpportunityRefresh(): Promise<OpportunityRefreshResult> {
+/** Manual refresh checks every job source; `scheduled` (automatic) runs only fetch sources that are due. */
+export function runOpportunityRefresh(scheduled = false): Promise<OpportunityRefreshResult> {
   if (jobsInFlight) return jobsInFlight;
   jobsInFlight = (async () => {
+    await markSyncStarted('jobs');
     const { refreshOpportunitySources } = await opportunities();
-    const summary = await refreshOpportunitySources();
+    const summary = await refreshOpportunitySources({ scheduled });
+    if (scheduled && summary.total > 0) window.dispatchEvent(new CustomEvent('morphiose-toast', { detail: { id: Date.now(), text: `${summary.total} new opportunit${summary.total === 1 ? 'y' : 'ies'} found.`, tone: 'ok', action: { label: 'Show', run: () => window.dispatchEvent(new CustomEvent('morphiose-navigate', { detail: 'jobs' })) } } }));
     const fresh = await countNewHighMatches();
     await chrome.action.setBadgeText({ text: fresh > 0 ? String(Math.min(fresh, 99)) : '' });
     return summary;
@@ -134,17 +132,23 @@ export function retryNetworkFailures(): Promise<number> {
       if (index % 20 === 0) emit('signal-refresh-complete');
     }
     const jobFailures = await db.jobSources.filter((source) => source.enabled && Boolean(source.lastError && NETWORK_FAILURE.test(source.lastError))).count();
-    if (jobFailures && !document.hidden) await runOpportunityRefresh().catch(() => undefined);
+    if (jobFailures && !document.hidden) await runOpportunityRefresh(true).catch(() => undefined);
     return recovered;
   })().finally(() => { retryInFlight = undefined; emit('signal-refresh-complete'); });
   return retryInFlight;
 }
 
+/** Jobs on the shared cadence (half the news rate, at least every 2 h); only due sources are fetched. */
+async function runJobsIfDue(): Promise<void> {
+  if (!(await syncDue('jobs')).due || await lowBattery()) return;
+  if (!(await db.jobSources.filter((source) => source.enabled).count())) return;
+  await runOpportunityRefresh(true).catch(() => undefined);
+}
+
 async function catchUp(): Promise<void> {
   const repaired = await repairBrokenArticles().catch(() => false);
   await runNewsRefresh(repaired).catch(() => undefined);
-  const enabled = await db.jobSources.filter((source) => source.enabled).toArray();
-  if (enabled.some((source) => !source.lastFetchedAt || Date.now() - source.lastFetchedAt > 23 * 60 * 60 * 1000)) await runOpportunityRefresh().catch(() => undefined);
+  await runJobsIfDue();
   await retryNetworkFailures().catch(() => undefined);
   await autoDownloadSaved().catch(() => undefined);
   await scheduleNudges().catch(() => undefined);
@@ -250,8 +254,13 @@ export function startBackground(): void {
   void countNewHighMatches().then((count) => chrome.action.setBadgeText({ text: count > 0 ? String(Math.min(count, 99)) : '' })).catch(() => undefined);
   // Let the first screen paint from the local library before any network work.
   setTimeout(() => void catchUp(), 2500);
-  // Hourly auto-update while the app is on screen (checked every minute so a sleep/resume never skips one).
-  setInterval(() => { if (!document.hidden) void runNewsRefresh().then((result) => { if (!result.skipped) void autoDownloadSaved().catch(() => undefined); }).catch(() => undefined); }, 60_000);
+  // Auto-update while the app is on screen (checked every minute so a sleep/resume never skips one).
+  setInterval(() => {
+    if (document.hidden) return;
+    void runNewsRefresh().then((result) => { if (!result.skipped) void autoDownloadSaved().catch(() => undefined); }).catch(() => undefined).then(runJobsIfDue);
+  }, 60_000);
+  // Back online (Wi-Fi switch, leaving airplane mode): retry what failed for lack of network, then anything due.
+  window.addEventListener('online', () => { void retryNetworkFailures().catch(() => undefined).then(() => runNewsRefresh()).catch(() => undefined).then(runJobsIfDue); });
   if (!isNative()) return;
   void App.addListener('appStateChange', ({ isActive }) => { if (isActive) void catchUp(); });
   void LocalNotifications.addListener('localNotificationActionPerformed', (action) => {

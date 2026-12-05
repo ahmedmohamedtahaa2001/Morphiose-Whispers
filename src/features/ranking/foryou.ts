@@ -81,7 +81,12 @@ export function rankForYou(articles: Article[], context: ForYouContext = {}): Pe
   const ordered: PersonalizedArticle[] = context.profile
     ? personalizeFeed(adjusted, context.profile, { now, boostAgeDecay: true })
     : adjusted.sort((a, b) => b.score - a.score || b.fetchedAt - a.fetchedAt);
-  return diversifyArticles(ordered, { tagPenalty: TAG_REPEAT_PENALTY }) as PersonalizedArticle[];
+  // Exploration slots (every 7th, from personalizeFeed) are placed on purpose with a lower score; feeding
+  // them through diversification re-sorted them out of their slots. Diversify the rest, keep their slots.
+  if (!ordered.some((article) => article.explore)) return diversifyArticles(ordered, { tagPenalty: TAG_REPEAT_PENALTY }) as PersonalizedArticle[];
+  const diversified = diversifyArticles(ordered.filter((article) => !article.explore), { tagPenalty: TAG_REPEAT_PENALTY }) as PersonalizedArticle[];
+  let next = 0;
+  return ordered.map((article) => article.explore ? article : diversified[next++]!);
 }
 
 /** First reason worth showing on a card — skips the internal score breakdown ("recency +38"). */

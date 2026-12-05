@@ -1,7 +1,6 @@
 import { fetchFeed } from '../../infra/http/client';
 import { db } from '../../infra/storage/db';
 import type { ArticleContent } from '../../infra/storage/types';
-import { indexArticle } from '../search';
 import { sanitizeArticleHtml, tidyArticleHtml } from './sanitize';
 
 export const ARTICLE_CONTENT_MAX_BYTES = 200_000;
@@ -105,6 +104,6 @@ export async function extractAndStoreArticleContent(articleId: string, url: stri
   const stored = { ...content, articleId };
   await db.articleContent.put(stored);
   const article = await db.articles.get(articleId);
-  if (article) await indexArticle(article);
+  if (article) await import('../search').then(({ indexArticle }) => indexArticle(article));
   return stored;
 }

@@ -7,12 +7,13 @@ const H = 3_600_000;
 const NOW = Date.UTC(2026, 11, 1, 12);
 
 describe('adaptive per-source polling', () => {
-  it('checks busy sources hourly, daily posters twice a day, and quiet ones daily', () => {
-    expect(nextFetchDelay(Array.from({ length: 10 }, (_, i) => NOW - i * 30 * 60_000), NOW)).toBe(H);
-    expect(nextFetchDelay(Array.from({ length: 10 }, (_, i) => NOW - i * 24 * H), NOW)).toBe(12 * H);
+  it('checks busy sources every 30 minutes, daily posters every 6 hours, and quiet ones twice a day', () => {
+    expect(nextFetchDelay(Array.from({ length: 10 }, (_, i) => NOW - i * 30 * 60_000), NOW)).toBe(30 * 60_000);
+    expect(nextFetchDelay(Array.from({ length: 10 }, (_, i) => NOW - i * 2 * H), NOW)).toBe(H);
+    expect(nextFetchDelay(Array.from({ length: 10 }, (_, i) => NOW - i * 24 * H), NOW)).toBe(6 * H);
     expect(nextFetchDelay(Array.from({ length: 10 }, (_, i) => NOW - i * 6 * H), NOW)).toBe(3 * H);
-    expect(nextFetchDelay([NOW - 20 * 24 * H, NOW - 27 * 24 * H, NOW - 34 * 24 * H], NOW)).toBe(24 * H);
-    expect(nextFetchDelay([NOW - H], NOW)).toBe(3 * H);
+    expect(nextFetchDelay([NOW - 20 * 24 * H, NOW - 27 * 24 * H, NOW - 34 * 24 * H], NOW)).toBe(12 * H);
+    expect(nextFetchDelay([NOW - H], NOW)).toBe(2 * H);
   });
 
   describe('scheduling', () => {

@@ -129,6 +129,7 @@ export function FeedScreen({ active }: { active: boolean }) {
     </div>
     <div className="feed-search"><label className="search-field"><Search size={16} aria-hidden="true" /><input className="input" type="search" enterKeyHint="search" aria-label="Search your library" placeholder="Search your library…" value={feed.query} onChange={(event) => feed.setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }} />{feed.query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { haptic.tap(); feed.setQuery(''); }}><X size={16} /></button>}</label></div>
 
+    {feed.facets.length > 0 && <div className="facet-row" role="list" aria-label="Matching topics, sources and tags">{feed.facets.map((facet) => <Chip key={`${facet.kind}:${facet.id}`} tone={facet.kind === 'topic' ? 'signal' : facet.kind === 'source' ? 'violet' : 'neutral'} role="listitem" onClick={() => { haptic.tap(); feed.applyFacet(facet); }}>{facet.kind === 'topic' ? 'Topic' : facet.kind === 'source' ? 'Source' : '#'}{facet.kind === 'tag' ? '' : ' · '}{facet.label}{facet.count ? <small> {facet.count}</small> : null}</Chip>)}</div>}
     {(feed.filter === 'all' || feed.filter === 'latest') && feed.trending.length > 0 && !feed.query.trim() && <section className="trend-row" aria-label="Trending in your sources">
       <span className="trend-label"><Flame size={13} /> Trending in your sources</span>
       <div className="chip-scroller">{feed.trending.map((trend) => {

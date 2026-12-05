@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArrowLeft, BookOpen, ClipboardPaste, Eye, EyeOff, BellRing, BrainCircuit, ChevronRight, Database, Globe2, Layers, Newspaper, Rss, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Upload, Download } from 'lucide-react';
+import { HardDrive, Sparkles as Broom, Archive, ArrowLeft, BookOpen, BriefcaseBusiness, ClipboardPaste, Eye, EyeOff, BellRing, BrainCircuit, ChevronRight, Database, Globe2, Layers, Newspaper, RefreshCw, Rss, ShieldCheck, SlidersHorizontal, Sparkles, Tags, Trash2, Upload, Download } from 'lucide-react';
+import { cacheReport, clearReaderCache, clearSyncHistory, formatBytes, runHousekeeping, type CacheReport } from '../../../src/infra/storage/housekeeping';
+import { cleanupExpiredArticles } from '../../../src/infra/storage/retention';
+import { freeMemoryCaches } from '../../../src/features/memory';
+import { getSyncStatus, relativeTime as relativeSyncTime, type SyncStatus } from '../../../src/features/sync-status';
+import { formatInterval, jobsIntervalHours, syncChoiceLabel } from '../../../src/features/sync-settings';
 import { db } from '../../../src/infra/storage/db';
 import type { Source, StoredTopic } from '../../../src/infra/storage/types';
 import { addSource, addTopic, removeSource, updateSource } from '../../../src/infra/storage/repositories';
@@ -17,43 +22,122 @@ import { clearAiCredential, getAiCredential, saveAiCredential } from '../../../s
 import { testGeminiConnection, GEMINI_MODEL } from '../../../src/features/ai/gemini';
 import { Button, Chip, Field, IconButton, Segmented, Select, Status, Switch } from '../ui/kit';
 import { emit, errorText, haptic, hostOf, pushBackHandler, relativeTime, toast } from '../ui/hooks';
-import { getSyncHours, nudgesEnabled, runNewsRefresh, setNudgesEnabled, setSyncHours, SYNC_CHOICES } from '../platform/background';
+import { getSyncHours, nudgesEnabled, runNewsRefresh, runOpportunityRefresh, setNudgesEnabled, setSyncHours, SYNC_CHOICES } from '../platform/background';
 import { exportTextFile, today } from '../platform/files';
 import { openExternal } from '../platform/links';
 
-export type ControlSection = 'reader' | 'sources' | 'following' | 'library' | 'medium' | 'topics' | 'feed' | 'nudges' | 'ai' | 'data';
+export type ControlSection = 'storage' | 'sync' | 'reader' | 'sources' | 'following' | 'library' | 'medium' | 'topics' | 'feed' | 'nudges' | 'ai' | 'data';
+type ControlTab = 'sync' | 'sources' | 'feed' | 'app' | 'data';
+/** Deep links name a section; each section lives in one tab. */
+const TAB_OF: Record<ControlSection, ControlTab> = { storage: 'data', sync: 'sync', sources: 'sources', following: 'sources', library: 'sources', medium: 'sources', topics: 'feed', feed: 'feed', nudges: 'app', reader: 'app', ai: 'app', data: 'data' };
 
 export function ControlRoom({ section, onClose }: { section?: ControlSection; onClose: () => void }) {
   const [closing, setClosing] = useState(false);
   const close = () => { setClosing(true); setTimeout(onClose, 260); };
   useEffect(() => pushBackHandler(close), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [sources, setSources] = useState<Source[]>([]);
-  const reload = async () => { await ensureDefaultSources(); setSources(await db.sources.toArray()); };
-  useEffect(() => { void reload(); const onChange = () => void reload(); window.addEventListener('signal-sources-changed', onChange); window.addEventListener('signal-refresh-complete', onChange); return () => { window.removeEventListener('signal-sources-changed', onChange); window.removeEventListener('signal-refresh-complete', onChange); }; }, []);
+  const [issues, setIssues] = useState(0);
+  const [tab, setTab] = useState<ControlTab>(section ? TAB_OF[section] : 'sync');
+  useEffect(() => { if (section) setTab(TAB_OF[section]); }, [section]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const reload = async () => { await ensureDefaultSources(); const [next, jobSources] = await Promise.all([db.sources.toArray(), db.jobSources.toArray()]); setSources(next); setIssues([...next, ...jobSources].filter((source) => source.enabled && source.lastError).length); };
+  useEffect(() => { void reload(); const onChange = () => void reload(); const events = ['signal-sources-changed', 'signal-refresh-complete', 'morphiose-jobs-refreshed']; events.forEach((name) => window.addEventListener(name, onChange)); return () => events.forEach((name) => window.removeEventListener(name, onChange)); }, []);
   const changed = () => { emit('signal-sources-changed'); void reload(); };
   const enabled = sources.filter((source) => source.enabled);
+  const pick = (next: ControlTab) => { setTab(next); scroller.current?.scrollTo({ top: 0 }); };
 
-  return <div className={`overlay-screen ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Control room">
+  return <div ref={scroller} className={`overlay-screen ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Control room">
     <header className="topbar is-solid"><IconButton label="Back" onClick={close}><ArrowLeft size={19} /></IconButton><div className="topbar-title"><small>Control room</small><strong>Settings</strong></div></header>
-    <div className="privacy-hero"><ShieldCheck size={30} style={{ color: 'var(--signal)', flex: 'none' }} /><div><strong style={{ fontFamily: 'var(--display)', fontSize: 16 }}>Your mind. Your matrix.</strong><p>No account, no ads, no tracking. Feeds, notes and learning live on this phone; only the sources you enable are contacted.</p></div></div>
+    <div className="control-tabs"><Segmented label="Settings sections" value={tab} onChange={pick} options={[
+      { id: 'sync', label: <><RefreshCw size={14} /> Sync</>, ...(issues ? { count: issues } : {}) },
+      { id: 'sources', label: <><Rss size={14} /> Sources</>, count: enabled.length },
+      { id: 'feed', label: <><SlidersHorizontal size={14} /> Feed</> },
+      { id: 'app', label: <><BellRing size={14} /> App</> },
+      { id: 'data', label: <><Database size={14} /> Data</> },
+    ]} /></div>
 
-    <Group id="sources" open={section} icon={<Rss size={19} />} title="Sources" hint={`${enabled.length} enabled · ${sources.length} total`}><SourcesSection sources={sources} changed={changed} /></Group>
-    <Group id="following" open={section} icon={<Globe2 size={19} />} title="Following" hint={`${new Set(enabled.map((source) => hostOf(source.siteUrl || source.feedUrl))).size} websites`}><FollowingSection sources={enabled} /></Group>
-    <Group id="library" open={section} icon={<Sparkles size={19} />} title="Curated library" hint={`${DEFAULT_SOURCES.length} hand-picked sources`}><LibrarySection sources={sources} changed={changed} /></Group>
-    <Group id="medium" open={section} icon={<Newspaper size={19} />} title="Medium topics" hint="Follow Medium tags as feeds"><MediumSection sources={sources} changed={changed} /></Group>
-    <Group id="topics" open={section} icon={<Tags size={19} />} title="Topics" hint="Your frequencies"><TopicsSection /></Group>
-    <Group id="feed" open={section} icon={<SlidersHorizontal size={19} />} title="Feed behavior" hint="Matching, retention, sync"><FeedSection /></Group>
-    <Group id="nudges" open={section} icon={<BellRing size={19} />} title="Notifications" hint="Read-later & weekly recap"><NudgeSection /></Group>
-    <Group id="reader" open={section} icon={<BookOpen size={19} />} title="Reader" hint="Medium via Freedium"><ReaderPrefs /></Group>
-    <Group id="ai" open={section} icon={<BrainCircuit size={19} />} title="AI summaries" hint="Optional · Gemini"><AiSection /></Group>
-    <Group id="data" open={section} icon={<Database size={19} />} title="Data & archive" hint="Backup, export, Notion clipper"><DataSection /></Group>
+    {tab === 'sync' && <>
+      <SyncSection />
+      <div className="privacy-hero"><ShieldCheck size={30} style={{ color: 'var(--signal)', flex: 'none' }} /><div><strong style={{ fontFamily: 'var(--display)', fontSize: 16 }}>Your mind. Your matrix.</strong><p>No account, no ads, no tracking. Feeds, notes and learning live on this phone; only the sources you enable are contacted.</p></div></div>
+    </>}
+    {tab === 'sources' && <>
+      <Group id="sources" open={section} defaultOpen={!section} icon={<Rss size={19} />} title="Your sources" hint={`${enabled.length} enabled · ${sources.length} total`}><SourcesSection sources={sources} changed={changed} /></Group>
+      <Group id="library" open={section} icon={<Sparkles size={19} />} title="Curated library" hint={`${DEFAULT_SOURCES.length} hand-picked sources`}><LibrarySection sources={sources} changed={changed} /></Group>
+      <Group id="medium" open={section} icon={<Newspaper size={19} />} title="Medium topics" hint="Follow Medium tags as feeds"><MediumSection sources={sources} changed={changed} /></Group>
+      <Group id="following" open={section} icon={<Globe2 size={19} />} title="Following" hint={`${new Set(enabled.map((source) => hostOf(source.siteUrl || source.feedUrl))).size} websites`}><FollowingSection sources={enabled} /></Group>
+    </>}
+    {tab === 'feed' && <>
+      <Group id="feed" open={section} defaultOpen={!section} icon={<SlidersHorizontal size={19} />} title="Feed behavior" hint="Matching & retention"><FeedSection /></Group>
+      <Group id="topics" open={section} icon={<Tags size={19} />} title="Topics" hint="Your frequencies"><TopicsSection /></Group>
+    </>}
+    {tab === 'app' && <>
+      <Group id="nudges" open={section} defaultOpen={!section} icon={<BellRing size={19} />} title="Notifications" hint="Read-later & weekly recap"><NudgeSection /></Group>
+      <Group id="reader" open={section} icon={<BookOpen size={19} />} title="Reader" hint="Medium via Freedium"><ReaderPrefs /></Group>
+      <Group id="ai" open={section} icon={<BrainCircuit size={19} />} title="AI summaries" hint="Optional · Gemini"><AiSection /></Group>
+    </>}
+    {tab === 'data' && <>
+      <Group id="storage" open={section} defaultOpen={!section} icon={<HardDrive size={19} />} title="Storage & cache" hint="What’s on this phone · free up space"><StorageSection /></Group>
+      <Group id="data" open={section} icon={<Database size={19} />} title="Data & archive" hint="Backup, export, Notion clipper"><DataSection /></Group>
+    </>}
     <p className="feed-sentinel">MORPHIOSE · Android · local-first</p>
   </div>;
 }
 
-function Group({ id, open, icon, title, hint, children }: { id: ControlSection; open?: ControlSection; icon: ReactNode; title: string; hint: string; children: ReactNode }) {
+/** Sync & health: how fresh news and jobs are, when the next automatic check runs, and what is failing. */
+function SyncSection() {
+  const [status, setStatus] = useState<SyncStatus>();
+  const [hours, setHours] = useState(1);
+  const [busy, setBusy] = useState<'news' | 'jobs'>();
+  const load = () => void getSyncStatus().then(setStatus).catch(() => undefined);
+  useEffect(() => {
+    load(); void getSyncHours().then(setHours);
+    const events = ['signal-refresh-complete', 'morphiose-jobs-refreshed', 'signal-sources-changed'];
+    events.forEach((name) => window.addEventListener(name, load));
+    const timer = setInterval(load, 30_000);
+    return () => { events.forEach((name) => window.removeEventListener(name, load)); clearInterval(timer); };
+  }, []);
+  async function run(kind: 'news' | 'jobs') {
+    if (busy) return;
+    setBusy(kind); haptic.press();
+    try {
+      if (kind === 'news') { const result = await runNewsRefresh(true); toast(result.ok ? `News is up to date${result.added ? ` · ${result.added} new` : ''}.` : 'Synced — some sources reported problems.', { tone: result.ok ? 'ok' : 'info' }); }
+      else { const summary = await runOpportunityRefresh(); toast(`Jobs refreshed · ${summary.total} new${summary.failures ? ` · ${summary.failures} sources had problems` : ''}.`, { tone: summary.failures ? 'info' : 'ok' }); }
+      haptic.success();
+    } catch (error) { toast(errorText(error, 'Sync failed.'), { tone: 'error' }); }
+    finally { setBusy(undefined); load(); }
+  }
+  const issues = [...(status?.news.issues ?? []).map((issue) => ({ ...issue, kind: 'News' })), ...(status?.jobs.issues ?? []).map((issue) => ({ ...issue, kind: 'Jobs' }))];
+  const lane = (kind: 'news' | 'jobs') => {
+    const data = status?.[kind];
+    const every = kind === 'news' ? status?.hours : status?.jobsHours;
+    return <div className="glass-card sync-card">
+      <div className="row"><span className="group-icon">{kind === 'news' ? <Newspaper size={18} /> : <BriefcaseBusiness size={18} />}</span><div className="grow"><strong>{kind === 'news' ? 'News' : 'Jobs'}</strong><small className="muted" style={{ display: 'block', fontSize: 12 }}>{data ? `${data.healthy}/${data.enabled} sources healthy · ${data.due} due now` : 'Loading…'}</small></div><span className={`health ${!data?.enabled ? '' : data.issues.length ? 'bad' : 'ok'}`} /></div>
+      <div className="sync-facts">
+        <span><small>Last sync</small><b>{syncTime(data?.lastAt)}</b></span>
+        <span><small>Next auto</small><b>{every === 0 ? 'manual' : syncTime(data?.nextAt)}</b></span>
+        <span><small>{kind === 'news' ? 'New in 24 h' : 'New in 24 h'}</small><b>{kind === 'news' ? status?.news.last24h ?? '—' : status?.jobs.fresh ?? '—'}</b></span>
+      </div>
+      <Button tone="glass" disabled={Boolean(busy) || !data?.enabled} icon={<RefreshCw size={15} className={busy === kind ? 'spin' : ''} />} onClick={() => void run(kind)}>{busy === kind ? 'Syncing…' : kind === 'news' ? 'Resync all news' : 'Refresh all jobs'}</Button>
+    </div>;
+  };
+  return <section className="settings-group sync-section" aria-label="Sync and health">
+    <div className="settings-body">
+      <p>News and jobs update by themselves while the app is open, whenever you return to it, and when the connection comes back. Each sync only checks sources that are due — busy sites about every 30 minutes, quiet ones a couple of times a day — and pauses below 20% battery.</p>
+      {lane('news')}
+      {lane('jobs')}
+      <Select label="Auto-sync" value={hours} onChange={(event) => { const next = Number(event.target.value); setHours(next); void setSyncHours(next).then(() => { load(); toast(next ? `News ${formatInterval(next)}, jobs ${formatInterval(jobsIntervalHours(next))}.` : 'Automatic sync is off — use the buttons above or pull down on the feed.', { tone: 'ok' }); }); }}>
+        {SYNC_CHOICES.map((choice) => <option key={choice} value={choice}>{syncChoiceLabel(choice)}</option>)}
+      </Select>
+      <span className="eyebrow">Needs attention · {issues.length}</span>
+      {issues.length ? <ul className="list">{issues.slice(0, 30).map((issue) => <li key={`${issue.kind}:${issue.id}`} className="list-row"><span className="health bad" /><div className="grow"><strong style={{ fontSize: 14 }}>{issue.name}</strong><small style={{ wordBreak: 'break-word' }}>{issue.kind} · {issue.error}{issue.failures > 1 ? ` · ${issue.failures}× in a row` : ''}{issue.retryAt ? ` · retries ${syncTime(issue.retryAt)}` : ''}</small></div></li>)}</ul> : <p className="muted">Every enabled source answered on its last check.</p>}
+    </div>
+  </section>;
+}
+const syncTime = (at?: number) => relativeSyncTime(at);
+
+function Group({ id, open, defaultOpen, icon, title, hint, children }: { id: ControlSection; open?: ControlSection; defaultOpen?: boolean; icon: ReactNode; title: string; hint: string; children: ReactNode }) {
   const ref = useRef<HTMLDetailsElement>(null);
-  const [isOpen, setOpen] = useState(open === id);
+  const [isOpen, setOpen] = useState(open === id || Boolean(defaultOpen));
   useEffect(() => { if (open === id) setTimeout(() => ref.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 350); }, [open, id]);
   return <details ref={ref} className="settings-group" open={isOpen} onToggle={(event) => { setOpen((event.target as HTMLDetailsElement).open); haptic.tap(); }}>
     <summary><span className="group-icon">{icon}</span><span className="grow"><strong>{title}</strong><small>{hint}</small></span><ChevronRight size={18} className="chev" /></summary>
@@ -186,19 +270,12 @@ function TopicsSection() {
 function FeedSection() {
   const [mode, setMode] = useState<'strict' | 'source_only'>('source_only');
   const [retention, setRetention] = useState(30);
-  const [last, setLast] = useState<number>();
-  const [syncHours, setHours] = useState(1);
-  useEffect(() => { void getSyncHours().then(setHours); }, []);
-  useEffect(() => { void db.settings.get('settings').then((settings) => { if (settings) { setMode(settings.topicMode); setRetention(settings.retentionDays); setLast(settings.newsLastSyncAt); } }); }, []);
+  useEffect(() => { void db.settings.get('settings').then((settings) => { if (settings) { setMode(settings.topicMode); setRetention(settings.retentionDays); } }); }, []);
   async function save() { const current = await db.settings.get('settings'); await db.settings.put({ id: 'settings', topicMode: mode, refreshMinutes: 1440, retentionDays: Math.max(1, retention), newsLastSyncAt: current?.newsLastSyncAt }); haptic.success(); toast('Feed settings saved.', { tone: 'ok' }); }
   return <>
-    <p>The feed reads from this phone’s local library. Each automatic sync only checks the sources that are likely to have something new (busy sites hourly, weekly newsletters less often) and pauses below 20% battery. Pull down on the feed to check every source now.</p>
-    <Select label="Auto-sync" value={syncHours} onChange={(event) => { const hours = Number(event.target.value); setHours(hours); void setSyncHours(hours).then(() => toast(hours ? `News syncs every ${hours === 1 ? 'hour' : `${hours} hours`}.` : 'Automatic sync is off — pull down on the feed to sync.', { tone: 'ok' })); }}>
-      {SYNC_CHOICES.map((hours) => <option key={hours} value={hours}>{hours === 0 ? 'Off — manual only (lightest)' : hours === 1 ? 'Every hour' : `Every ${hours} hours (lighter)`}</option>)}
-    </Select>
+    <p>The feed reads from this phone’s local library, so it opens instantly and works offline. The sync schedule lives in the Sync tab.</p>
     <Select label="Topic matching" value={mode} onChange={(event) => setMode(event.target.value as 'strict' | 'source_only')}><option value="source_only">Source-only — show all feed items</option><option value="strict">Strict — only items matching your topics</option></Select>
     <Field label="Retention days" type="number" inputMode="numeric" min={1} value={retention} onChange={(event) => setRetention(Number(event.target.value))} />
-    <p className="mono" style={{ fontSize: 12 }}>Last news sync: {last ? new Date(last).toLocaleString() : 'never'}</p>
     <Button onClick={() => void save()}>Save feed settings</Button>
   </>;
 }
@@ -222,6 +299,37 @@ function AiSection() {
     <Field label="Gemini API key" type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} placeholder={hasKey ? 'A key is stored — paste to replace' : 'Paste a restricted Gemini key'} />
     <div className="btn-row"><Button disabled={!key.trim()} onClick={() => void save()}>Save key</Button><Button tone="glass" disabled={!hasKey || busy} onClick={() => void test()}>{busy ? 'Testing…' : 'Test connection'}</Button><Button tone="ghost" disabled={!hasKey} onClick={() => void clearAiCredential().then(() => { setHasKey(false); setStatus({ text: 'AI key removed from this device.' }); })}>Remove</Button></div>
     <Status text={status?.text} tone={status?.tone} />
+  </>;
+}
+
+/** Storage & cache: what this phone keeps, and one-tap ways to slim it down (saved, notes, offline untouched). */
+function StorageSection() {
+  const [report, setReport] = useState<CacheReport>();
+  const [busy, setBusy] = useState<string>();
+  const load = () => void cacheReport().then(setReport).catch(() => undefined);
+  useEffect(load, []);
+  async function act(id: string, run: () => Promise<string>) {
+    if (busy) return;
+    setBusy(id); haptic.press();
+    try { toast(await run(), { tone: 'ok' }); haptic.success(); } catch (error) { toast(errorText(error, 'That did not work.'), { tone: 'error' }); }
+    finally { setBusy(undefined); load(); emit('signal-refresh-complete'); }
+  }
+  const usage = report?.usage;
+  return <>
+    <p>Caches trim themselves daily: reader copies of read articles after 30 days, sync history after 14, and removed articles’ search entries right away. Saved articles, notes and offline downloads are never touched here.</p>
+    {usage && <div className="stack" style={{ gap: 6 }}><small className="mono">{formatBytes(usage.usedBytes)} used{usage.quotaBytes ? ` of ${formatBytes(usage.quotaBytes)}` : ''}</small><div className="progress"><span style={{ transform: `scaleX(${Math.min(1, usage.ratio)})` }} /></div></div>}
+    {report && <ul className="list">
+      {([['Articles', report.articles.toLocaleString()], ['Reader cache', `${report.readerCache.items} · ${formatBytes(report.readerCache.bytes)}`], ['Offline downloads', `${report.offline.items} · ${formatBytes(report.offline.bytes)}`], ['Search index', formatBytes(report.searchIndexBytes)], ['Sync history', `${report.syncHistory} runs`], ['Job listings', String(report.jobs)]] as const).map(([label, value]) => <li key={label} className="list-row"><div className="grow"><strong style={{ fontSize: 14 }}>{label}</strong></div><span className="mono" style={{ fontSize: 13 }}>{value}</span></li>)}
+    </ul>}
+    <Button icon={<Broom size={15} />} disabled={Boolean(busy)} onClick={() => void act('tidy', async () => { const settings = await db.settings.get('settings'); const removed = await cleanupExpiredArticles(settings?.retentionDays ?? 30); const result = await runHousekeeping(); return `Freed ${removed} expired articles and ${result.readerCache} reader copies.`; })}>{busy === 'tidy' ? 'Tidying…' : 'Free up space now'}</Button>
+    <div className="btn-row">
+      <Button tone="glass" disabled={Boolean(busy)} onClick={() => void act('reader', async () => `Cleared ${await clearReaderCache()} reader copies.`)}>Clear reader cache</Button>
+      <Button tone="glass" disabled={Boolean(busy)} onClick={() => void act('history', async () => `Cleared ${await clearSyncHistory()} sync runs.`)}>Clear sync history</Button>
+    </div>
+    <div className="btn-row">
+      <Button tone="ghost" disabled={Boolean(busy)} onClick={() => void act('index', async () => { const { rebuildSearchIndex } = await import('../../../src/features/search'); await rebuildSearchIndex(); return 'Search index rebuilt.'; })}>{busy === 'index' ? 'Rebuilding…' : 'Rebuild search index'}</Button>
+      <Button tone="ghost" disabled={Boolean(busy)} onClick={() => void act('memory', async () => { await freeMemoryCaches(); return 'Memory caches released.'; })}>Free memory</Button>
+    </div>
   </>;
 }
 
